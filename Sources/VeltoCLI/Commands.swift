@@ -580,6 +580,7 @@ func settingsCommand() {
         ("quiet-hours", config.quietHours.map { "\(clock($0.start))-\(clock($0.end))" } ?? "off"),
         ("quiet-critical", config.quietHours.map { $0.allowCritical ? "on" : "off" } ?? "on"),
         ("paused-until", config.notificationsPausedUntil.flatMap { $0 > Date() ? Export.date($0) : nil } ?? "off"),
+        ("menu-blocks", config.menuBlocks.map(\.rawValue).joined(separator: ",")),
     ]
     for preference in Control.Preference.allCases {
         rows.append((preference.key, (defaults?.object(forKey: preference.defaultsKey) as? Bool ?? preference.fallback) ? "on" : "off"))
@@ -636,6 +637,11 @@ func settingsSet() {
     case "quiet-critical":
         guard config.quietHours != nil else { fail("set quiet-hours first") }
         config.quietHours?.allowCritical = onOff(value, key)
+    case "menu-blocks":
+        guard let blocks = MenuBlock.parse(value) else {
+            fail("menu-blocks takes the blocks to show, in order: " + MenuBlock.allCases.map(\.rawValue).joined(separator: ", "))
+        }
+        config.menuBlocks = blocks
     default:
         fail("unknown setting \"\(key)\" · see: velto settings")
     }

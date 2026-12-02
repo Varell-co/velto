@@ -232,6 +232,15 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 - In the window: **⌘1** to **⌘5** switch pages, **⌘N** adds a source, **⌘F** searches alerts and history, **⌘[** goes back from a source.
 - Settings → General → **Show count in the menu bar** off leaves only the icon.
 
+## Agent sessions in the menu
+
+Settings → **Menu** turns on **Agent sessions** and sets the order of the menu's blocks. The block lists your Claude Code sessions, most urgent first: **Waiting** (a background session is blocked on you), **Working**, **Done** (background sessions that finished, for a day after they started), **Stuck** (busy, but its state hasn't changed for 10 minutes) and **Idle**. Interactive sessions are grouped by the terminal app they run in.
+
+- The list comes from `claude agents --json --all` in your login shell, every 15 seconds while the block is shown and when the menu opens. A session named after its folder shows the title Claude Code gave its conversation instead.
+- Clicking a session brings its terminal to the front. In Ghostty 1.4 or later, Velto also selects the session's tab, found by its terminal device, so two tabs with the same title can't be confused. macOS asks once whether Velto may control Ghostty. Background sessions have no terminal, so their rows can't be clicked.
+- The block is read-only: Velto never starts, stops or answers a session. Sessions never count toward the menu bar number, `velto status` or notifications.
+- These are Claude Code's own formats. If `claude` isn't installed or answers something unexpected, the block shows the error and the rest of the menu is unaffected.
+
 ## Managing sources
 
 - **Turn a source off** with its switch on the Sources page or in its editor. It keeps its settings, token and snoozes. Turning off or removing a source withdraws its alert notifications and closes its alerts in history. Removing a source asks first, and offers turning it off instead.
@@ -368,6 +377,7 @@ velto settings                                # every setting and its value
 velto settings set quiet-hours 22:00-07:00    # also: interval, notify-min, sound, remind, notify-resolved,
                                               # notify-offline, quiet-critical, notifications,
                                               # menu-bar-count, global-shortcut, launch-at-login
+velto settings set menu-blocks sessions,sources  # the menu's blocks, in order; a block left out is hidden
 velto backup export sources.json              # backup import sources.json
 velto claude connect                          # Claude plan source: also disconnect, status
 velto open settings                           # overview, alerts, sources or settings

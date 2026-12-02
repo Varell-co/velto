@@ -11,6 +11,8 @@ struct MenuActions {
     var window: (Pane?) -> Void = { _ in }
     /// Opens a source's editor in the main window.
     var edit: (UUID) -> Void = { _ in }
+    /// Brings an agent session's terminal to the front.
+    var focusSession: (AgentSession) -> Void = { _ in }
 }
 
 enum MenuRoute: Hashable {
@@ -43,6 +45,7 @@ struct MenuView: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var router: MenuRouter
     let actions: MenuActions
+    @ObservedObject var sessions = AgentSessionsModel.shared
     /// The overview's live preview: no utility rows, and no keyboard shortcuts that would catch
     /// ⌘Q, ⌘, or ⌘N in the main window.
     var isPreview = false
@@ -138,22 +141,30 @@ struct MenuView: View {
                 if let url = dashboardURL { Button("Open Dashboard") { actions.open(url) } }
             }
 
-            Divider().padding(.horizontal, 6).padding(.vertical, 6)
-
-            if hasSources {
-                ForEach(Grouping.sourceSections(monitor.snapshot.sources, config: monitor.config.sources)) { section in
-                    if let title = section.title {
-                        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.top, 6)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    ForEach(section.sources) { source in sourceRow(source, now: now) }
+            ForEach(monitor.config.menuBlocks, id: \.self) { block in
+                Divider().padding(.horizontal, 6).padding(.vertical, 6)
+                switch block {
+                case .sources: sourcesBlock(status: status, hasSources: hasSources, now: now)
+                case .sessions: SessionsBlock(model: sessions, focus: actions.focusSession)
                 }
-            } else if status.health == .off {
-                MenuRow(symbol: "pause.circle", title: "All Sources Are Off") { actions.window(.sources) }
-            } else {
-                MenuRow(symbol: "plus.circle", title: "Add a Source…") { actions.settings(true) }
             }
+        }
+    }
+
+    @ViewBuilder private func sourcesBlock(status: Status, hasSources: Bool, now: Date) -> some View {
+        if hasSources {
+            ForEach(Grouping.sourceSections(monitor.snapshot.sources, config: monitor.config.sources)) { section in
+                if let title = section.title {
+                    Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.top, 6)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ForEach(section.sources) { source in sourceRow(source, now: now) }
+            }
+        } else if status.health == .off {
+            MenuRow(symbol: "pause.circle", title: "All Sources Are Off") { actions.window(.sources) }
+        } else {
+            MenuRow(symbol: "plus.circle", title: "Add a Source…") { actions.settings(true) }
         }
     }
 
@@ -1028,4 +1039,86 @@ private struct Chevron: View {
 
 private func liveDeadline(_ preset: (label: String, until: Date)) -> Date {
     Snooze.presets().first { $0.label == preset.label }?.until ?? preset.until
+}
+
+// MARK: - Agent sessions
+
+/// Claude Code sessions, most urgent first, grouped by the terminal they run in. Read-only.
+private struct SessionsBlock: View {
+    @ObservedObject var model: AgentSessionsModel
+    let focus: (AgentSession) -> Void
+    static let limit = 8
+
+    var body: some View {
+        let shown = Array(model.sessions.prefix(Self.limit))
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+            if let error = model.error, model.sessions.isEmpty {
+                Text(error).font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 6)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if model.sessions.isEmpty {
+                Text(model.loaded ? "No sessions" : "Loading…").font(.system(size: 12)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+            }
+            ForEach(groups(shown), id: \.name) { group in
+                if groups(shown).count > 1 {
+                    Text(group.name).font(.system(size: 10.5)).foregroundStyle(.tertiary).padding(.leading, 14).padding(.top, 4)
+                }
+                ForEach(group.sessions) { session in row(session) }
+            }
+            if model.sessions.count > shown.count {
+                Text("\(model.sessions.count - shown.count) more").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .padding(.leading, 14).padding(.vertical, 4)
+            }
+        }
+    }
+
+    private var title: String {
+        let waiting = model.sessions.filter { $0.state == .waiting }.count
+        let working = model.sessions.filter { $0.state == .working }.count
+        let counts = [working > 0 ? "\(working) working" : nil, waiting > 0 ? "\(waiting) waiting" : nil].compactMap { $0 }
+        return (["Agent sessions"] + counts).joined(separator: " · ")
+    }
+
+    private func groups(_ sessions: [AgentSession]) -> [(name: String, sessions: [AgentSession])] {
+        var order: [String] = []
+        var byName: [String: [AgentSession]] = [:]
+        for session in sessions {
+            let name = model.terminals[session.id]?.name ?? (session.pid == nil ? "Background" : "Other")
+            if byName[name] == nil { order.append(name) }
+            byName[name, default: []].append(session)
+        }
+        return order.map { ($0, byName[$0]!) }
+    }
+
+    private func row(_ session: AgentSession) -> some View {
+        let canFocus = model.terminals[session.id] != nil
+        return HoverRow(action: canFocus ? { focus(session) } : nil) {
+            HStack(spacing: 10) {
+                StatusDot(color: color(session.state), size: 8).frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.name).font(.system(size: 13)).lineLimit(1)
+                    if !session.folder.isEmpty, session.folder != session.name {
+                        Text(session.folder).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Text(session.state.label).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        }
+        .help(canFocus ? "Show in \(model.terminals[session.id]!.name)" : session.cwd)
+        .accessibilityLabel("\(session.name), \(session.state.label)")
+    }
+
+    private func color(_ state: AgentSession.State) -> Color {
+        switch state {
+        case .waiting: Theme.warning
+        case .working: Theme.info
+        case .done: Theme.success
+        case .stuck: Theme.critical
+        case .idle: Theme.neutral
+        }
+    }
 }

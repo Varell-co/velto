@@ -278,12 +278,15 @@ public struct Config: Codable, Equatable, Sendable {
     /// Re-notify for critical alerts still firing after this many minutes. Nil never reminds.
     public var remindMinutes: Int?
     public var sound: NotifySound
+    /// The menu's top-level blocks, in order. A block left out is hidden.
+    public var menuBlocks: [MenuBlock]
 
     public static let remindChoices = [30, 60, 240]
 
     public init(refreshSeconds: Int = 30, sources: [Source] = [], notifyResolved: Bool = false, mutes: [Mute] = [],
                 quietHours: QuietHours? = nil, notifyMinimum: Severity = .none, notificationsPausedUntil: Date? = nil,
-                notifyOffline: Bool = false, remindMinutes: Int? = nil, sound: NotifySound = .critical) {
+                notifyOffline: Bool = false, remindMinutes: Int? = nil, sound: NotifySound = .critical,
+                menuBlocks: [MenuBlock] = MenuBlock.defaultLayout) {
         self.refreshSeconds = refreshSeconds
         self.sources = sources
         self.notifyResolved = notifyResolved
@@ -294,6 +297,7 @@ public struct Config: Codable, Equatable, Sendable {
         self.notifyOffline = notifyOffline
         self.remindMinutes = remindMinutes
         self.sound = sound
+        self.menuBlocks = MenuBlock.normalized(menuBlocks)
     }
 
     public init(from decoder: Decoder) throws {
@@ -310,6 +314,7 @@ public struct Config: Codable, Equatable, Sendable {
         notifyOffline = try c.decodeIfPresent(Bool.self, forKey: .notifyOffline) ?? false
         remindMinutes = try c.decodeIfPresent(Int.self, forKey: .remindMinutes).map { max(5, $0) }
         sound = c.lenient(NotifySound.self, forKey: .sound) ?? .critical
+        menuBlocks = MenuBlock.normalized(c.lossy(MenuBlock.self, forKey: .menuBlocks) ?? MenuBlock.defaultLayout)
     }
 }
 

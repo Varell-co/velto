@@ -104,6 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 menuWindow.close()
                 navigation.sourcePath = [id]
                 showWindow(.sources, addSource: false)
+            },
+            focusSession: { [weak self] session in
+                self?.menuWindow.close()
+                AgentSessionsModel.shared.focus(session)
             })
         menuWindow = MenuWindow { [monitor, router] in
             AnyView(MenuPanel { MenuView(monitor: monitor, router: router, actions: actions) })
@@ -116,6 +120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         SnoozeEditorWindow.present = { [weak self] alert, sourceID in self?.showSnoozeEditor(alert, in: sourceID) }
 
         monitor.$snapshot.sink { [weak self] snapshot in self?.updateStatusItem(snapshot) }.store(in: &subscriptions)
+        monitor.$config.map { $0.menuBlocks.contains(.sessions) }.removeDuplicates()
+            .sink { AgentSessionsModel.shared.setEnabled($0) }.store(in: &subscriptions)
         monitor.onNewAlerts = { [weak self] alerts in self?.notifier.post(alerts) }
         monitor.onResolvedAlerts = { [weak self] alerts in self?.notifier.postResolved(alerts) }
         monitor.onEndedAlerts = { [weak self] alerts in self?.notifier.withdraw(alerts) }
@@ -192,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func toggleMenu() {
         guard let button = statusItem.button else { return }
         menuWindow.toggle(below: button)
-        if menuWindow.isOpen { button.highlight(true) }
+        if menuWindow.isOpen { button.highlight(true); AgentSessionsModel.shared.refresh() }
     }
 
     /// Opens the menu on `route`, or moves an open one there.

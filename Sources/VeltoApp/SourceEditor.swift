@@ -945,6 +945,34 @@ struct SettingsForm: View {
                 }
             }
 
+            GlassSection(title: "Menu", footer: "Agent sessions lists Claude Code sessions from claude agents, most urgent first. Read-only: a click brings the session's terminal to the front, and in Ghostty its tab, which asks once for permission to control Ghostty. Blocks never change the menu bar count.") {
+                ForEach(menuBlockRows, id: \.self) { block in
+                    let layout = monitor.config.menuBlocks
+                    let position = layout.firstIndex(of: block)
+                    GlassRow(label: block.label) {
+                        HStack(spacing: 6) {
+                            if let position {
+                                Button { moveBlock(block, by: -1) } label: { Image(systemName: "chevron.up") }
+                                    .buttonStyle(.borderless).help("Move Up").accessibilityLabel("Move \(block.label) Up")
+                                    .disabled(position == 0)
+                                Button { moveBlock(block, by: 1) } label: { Image(systemName: "chevron.down") }
+                                    .buttonStyle(.borderless).help("Move Down").accessibilityLabel("Move \(block.label) Down")
+                                    .disabled(position == layout.count - 1)
+                            }
+                            Toggle("", isOn: Binding(get: { position != nil }, set: { on in
+                                monitor.update { config in
+                                    config.menuBlocks = on ? config.menuBlocks + [block] : config.menuBlocks.filter { $0 != block }
+                                    config.menuBlocks = MenuBlock.normalized(config.menuBlocks)
+                                }
+                            }))
+                            .toggleStyle(.switch).labelsHidden()
+                            // The last shown block stays: an empty menu would hide sources too.
+                            .disabled(position != nil && layout.count == 1)
+                        }
+                    }
+                }
+            }
+
             GlassSection(title: "Notifications") {
                 GlassRow(label: "Notify when an alert starts firing") {
                     Toggle("", isOn: $notify).toggleStyle(.switch).labelsHidden()
@@ -1119,6 +1147,21 @@ struct SettingsForm: View {
     /// A config field as a binding that saves through the monitor.
     private func binding<Value>(_ path: WritableKeyPath<Config, Value>) -> Binding<Value> {
         Binding(get: { monitor.config[keyPath: path] }, set: { value in monitor.update { $0[keyPath: path] = value } })
+    }
+
+    /// Shown blocks in their order, then the hidden ones.
+    private var menuBlockRows: [MenuBlock] {
+        let shown = monitor.config.menuBlocks
+        return shown + MenuBlock.allCases.filter { !shown.contains($0) }
+    }
+
+    private func moveBlock(_ block: MenuBlock, by offset: Int) {
+        monitor.update { config in
+            guard let from = config.menuBlocks.firstIndex(of: block) else { return }
+            let to = from + offset
+            guard config.menuBlocks.indices.contains(to) else { return }
+            config.menuBlocks.swapAt(from, to)
+        }
     }
 
     private var pauseDetail: String {
