@@ -381,7 +381,7 @@ import Testing
           {"id":"P3","incident_number":103,"title":"Disk","status":"acknowledged","urgency":"high","created_at":"2027-01-15T06:00:00Z","html_url":"https://acme.pagerduty.com/incidents/P3","service":{"summary":"Storage"}}],
          "limit":100,"offset":0,"more":false}
         """.utf8)
-        let alerts = try PagerDuty.parse(incidents)
+        let alerts = try PagerDuty.result(incidents).alerts
         try #require(alerts.map(\.severity) == [.critical, .warning, .info], "PagerDuty severities: \(alerts.map(\.severity))")
         #expect(alerts[0].id == "pd:P1" && alerts[0].target == "Postgres" && alerts[0].summary == "#101" && alerts[0].url == "https://acme.pagerduty.com/incidents/P1", "PagerDuty details")
         #expect(alerts[2].severityLabel == "acknowledged", "acknowledged label")

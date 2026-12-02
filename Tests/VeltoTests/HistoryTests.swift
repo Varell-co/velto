@@ -30,8 +30,8 @@ extension VeltoHome {
                 #expect(History.load().count == History.maxLines, "prune by count")
 
                 let flaps = [event(-50), event(-30), event(-10), event(-70), event(-20, id: "b")]
-                #expect(History.flapCount(sourceID: prod.id, alertID: "a", events: flaps, now: now) == 3, "flap count at exactly 3")
-                #expect(History.flapCount(sourceID: prod.id, alertID: "a", events: Array(flaps.dropFirst()), now: now) == 2, "below threshold")
+                #expect((History.flapCounts(events: flaps, now: now)[prod.id]?["a"] ?? 0) == 3, "flap count at exactly 3")
+                #expect((History.flapCounts(events: Array(flaps.dropFirst()), now: now)[prod.id]?["a"] ?? 0) == 2, "below threshold")
 
                 var flapping = critical; flapping.flapCount = 4
                 #expect(Render.alerts(snapshot([ok(prod, [flapping])]), style: .init(color: false), now: now).contains("⟳ 4× in 1h"), "flap marker in alerts")
@@ -59,8 +59,8 @@ extension VeltoHome {
                 HistoryEvent(at: now.addingTimeInterval(minutes * 60), sourceID: source.id, source: source.name, alertID: "same", name: "A", kind: .fired)
             }
             let events = [fired(-40, prod), fired(-20, prod), fired(-30, lab), fired(-10, lab)]
-            #expect(History.flapCount(sourceID: prod.id, alertID: "same", events: events, now: now) == 2, "only this source's fires")
-            #expect(History.flapCount(sourceID: lab.id, alertID: "same", events: events, now: now) == 2, "the other source counts its own")
+            #expect((History.flapCounts(events: events, now: now)[prod.id]?["same"] ?? 0) == 2, "only this source's fires")
+            #expect((History.flapCounts(events: events, now: now)[lab.id]?["same"] ?? 0) == 2, "the other source counts its own")
         }
     }
 }

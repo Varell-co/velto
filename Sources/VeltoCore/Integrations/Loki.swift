@@ -40,7 +40,7 @@ public struct Loki: Integration {
             let (data, status) = try await Fetcher.exchange(source.request(for: url, credentials: credentials), for: source)
             return readyCheck(status: status, body: data)
         } catch {
-            return readyCheck(error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return readyCheck(error: error.localizedDescription)
         }
     }
 

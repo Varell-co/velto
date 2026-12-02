@@ -112,13 +112,13 @@ import Testing
         ]
         for command in commands {
             let request = Control.Request(command: command)
-            let data = try #require(Control.encode(request))
-            let decoded = try #require(Control.decode(Control.Request.self, from: data))
+            let data = try JSONEncoder.control.encode(request)
+            let decoded = try Store.decoder.decode(Control.Request.self, from: data)
             #expect(decoded.id == request.id)
             // Encoded again, the same JSON: nothing was lost on the way.
-            #expect(Control.encode(decoded) == Control.encode(request))
+            #expect((try? JSONEncoder.control.encode(decoded)) == (try? JSONEncoder.control.encode(request)))
         }
-        #expect(Control.decode(Control.Request.self, from: Data("nonsense".utf8)) == nil)
+        #expect((try? Store.decoder.decode(Control.Request.self, from: Data("nonsense".utf8))) == nil)
     }
 }
 

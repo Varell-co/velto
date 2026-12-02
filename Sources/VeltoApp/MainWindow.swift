@@ -924,26 +924,13 @@ private struct AlertListRow: View {
                 Button(config?.kind.canSilence == true ? "Snooze or Silence by Labels…" : "Snooze by Labels…", action: custom)
             }
             Divider()
-            Button("Copy Alert Name") { copy(alert.name) }
-            Button("Copy Labels") { copy(alert.labels.sorted { $0.key < $1.key }.map { "\($0.key)=\"\($0.value)\"" }.joined(separator: ", ")) }
-            if !alert.annotations.isEmpty {
-                Button("Copy Annotations") { copy(alert.annotations.sorted { $0.key < $1.key }.map { "\($0.key)=\"\($0.value)\"" }.joined(separator: "\n")) }
-            }
-            if url != nil || runbook != nil || dashboard != nil { Divider() }
-            if let url { Button(url == explore ? "Open in Explore" : "Open") { open(url) } }
-            if let runbook { Button("Open Runbook") { open(runbook) } }
-            if let dashboard { Button("Open Dashboard") { open(dashboard) } }
+            AlertCopyOpenItems(alert: alert, url: url, explore: explore, runbook: runbook, dashboard: dashboard, open: open)
         }
     }
 
     private var explore: URL? { alert.opensInExplore ? alert.safeURL : nil }
     private var runbook: URL? { alert.runbookURL }
     private var dashboard: URL? { config?.dashboardURL(for: alert) }
-
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
 }
 
 // MARK: - Sources

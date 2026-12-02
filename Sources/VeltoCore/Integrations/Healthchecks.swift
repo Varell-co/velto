@@ -59,7 +59,7 @@ public struct Healthchecks: Integration {
             let summary = item.last_ping.flatMap(AlertParser.parseDate).map { "Last ping " + Format.ago($0, now: now) } ?? "Never pinged"
             let id = item.unique_key ?? item.uuid ?? item.slug ?? item.name
             return Alert(id: "hc:\(id)", name: item.name, severity: severity, severityLabel: item.status,
-                         target: tags.flatMap { $0.isEmpty ? nil : $0 }, summary: summary,
+                         target: tags?.nonEmpty, summary: summary,
                          activeAt: item.next_ping.flatMap(AlertParser.parseDate))
         }.sorted(by: AlertParser.order)
     }

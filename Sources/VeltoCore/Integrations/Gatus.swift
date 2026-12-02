@@ -44,7 +44,7 @@ public struct Gatus: Integration {
             let newest = (endpoint.results ?? []).max { ($0.timestamp.flatMap(AlertParser.parseDate) ?? .distantPast) < ($1.timestamp.flatMap(AlertParser.parseDate) ?? .distantPast) }
             guard let result = newest, !result.success else { return nil }
             let reason = result.errors?.first { !$0.isEmpty } ?? result.conditionResults?.first { !$0.success }?.condition
-            let group = endpoint.group.flatMap { $0.isEmpty ? nil : $0 }
+            let group = endpoint.group?.nonEmpty
             return Alert(id: "gatus:\(endpoint.key)", name: endpoint.name, severity: .critical, target: group, summary: reason,
                          activeAt: result.timestamp.flatMap(AlertParser.parseDate), url: "\(base)/endpoints/\(endpoint.key)")
         }.sorted(by: AlertParser.order)

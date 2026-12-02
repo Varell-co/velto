@@ -103,7 +103,7 @@ public enum AgentSessions {
 
     /// The output of `claude agents --json --all`, most urgent first.
     public static func parse(_ data: Data, files: [Int32: SessionFile] = [:], now: Date = Date()) throws -> [AgentSession] {
-        let entries = try JSONDecoder().decode([Lossy<Entry>].self, from: data).compactMap(\.value)
+        let entries = try JSONDecoder().decode(LossyArray<Entry>.self, from: data).elements
         let sessions = entries.compactMap { entry -> AgentSession? in
             guard let id = entry.sessionId ?? entry.id else { return nil }
             let file = entry.pid.flatMap { files[$0] }
@@ -120,7 +120,7 @@ public enum AgentSessions {
             default: state = .idle
             }
             let cwd = entry.cwd ?? ""
-            let name = entry.name.flatMap { $0.isEmpty ? nil : $0 } ?? ((cwd as NSString).lastPathComponent)
+            let name = entry.name?.nonEmpty ?? ((cwd as NSString).lastPathComponent)
             return AgentSession(id: id, name: name.isEmpty ? "Session" : name, cwd: cwd, pid: entry.pid, state: state,
                                 nameIsDerived: file?.nameIsDerived ?? false)
         }
@@ -212,9 +212,4 @@ public enum ProcessTree {
         guard let device = info(pid)?.kp_eproc.e_tdev, device != -1, let name = devname(device, S_IFCHR) else { return nil }
         return "/dev/" + String(cString: name)
     }
-}
-
-private struct Lossy<T: Decodable>: Decodable {
-    var value: T?
-    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }

@@ -68,7 +68,7 @@ import Testing
 
     @Test("A parsed Alertmanager alert renders an Explore link") func rendered() throws {
         let data = Data(#"[{"labels":{"alertname":"Down","severity":"critical"},"generatorURL":"/graph?g0.expr=up+%3D%3D+0"}]"#.utf8)
-        let raw = try #require(try AlertParser.alertmanagerV2(data).first)
+        let raw = try #require(try AlertParser.alertmanagerResult(data).alerts.first)
         #expect(raw.safeURL == nil, "a relative link alone is not clickable")
         var alert = raw
         alert.url = mimir.alertLink(raw.url)?.absoluteString

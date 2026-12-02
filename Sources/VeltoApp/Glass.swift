@@ -6,7 +6,6 @@ import VeltoCore
 /// The menu-bar panel uses its own glass (see MenuWindow).
 enum Glass {
     static let ink = Color(hex: 0x111319)
-    static let surface = Color(hex: 0x1B1D25)
     static let muted = Color(hex: 0xB8BBC8)
     static let cardRadius: CGFloat = 18
     static let fieldRadius: CGFloat = 10

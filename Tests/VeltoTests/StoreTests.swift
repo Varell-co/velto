@@ -267,7 +267,7 @@ extension VeltoHome {
             #expect(Source(kind: .grafana, url: "https://g.example.com/grafana").dashboardURL(for: a)?.absoluteString == "https://g.example.com/grafana/d/abc?viewPanel=7", "grafana source url is the base")
 
             let grafana = Data(#"[{"labels":{"alertname":"B","squad":"core"},"annotations":{"runbook":"javascript:alert(1)","dashboard_url":"https://d.example.com/x"},"status":{"state":"active"}}]"#.utf8)
-            let b = try AlertParser.alertmanagerV2(grafana)[0]
+            let b = try AlertParser.alertmanagerResult(grafana).alerts[0]
             #expect(b.annotations.count == 2, "grafana keeps annotations")
             #expect(b.runbookURL == nil, "runbook rejects non-http")
             #expect(b.dashboardURL(base: "")?.absoluteString == "https://d.example.com/x", "explicit dashboard link wins")

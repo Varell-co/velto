@@ -228,8 +228,6 @@ public enum QueryParser {
     }
     private struct Response: Decodable {
         let data: DataBlock?
-        let errorType: String?
-        let error: String?
     }
 
     private static func number(_ pair: [Sample]) -> Double? {

@@ -220,14 +220,6 @@ public enum SourceState: Equatable, Sendable {
         return 0
     }
 
-    /// Whether the source answered its last check, so its counts are current.
-    public var isChecked: Bool {
-        switch self {
-        case .firing, .unverified, .clear: true
-        default: false
-        }
-    }
-
     /// The terse line for the terminal and xbar: "off", "not checked yet", "paused · VPN required",
     /// "offline", "2 firing · 1 snoozed", "1 check no data", "ok".
     public var summary: String {

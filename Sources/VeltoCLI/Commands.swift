@@ -35,7 +35,7 @@ func onOff(_ value: String, _ name: String) -> Bool {
 }
 
 func number(_ value: String, _ name: String) -> Double {
-    guard let number = Double(value) else { fail("\(name) takes a number") }
+    guard let number = Double(value), number.isFinite else { fail("\(name) takes a number") }
     return number
 }
 
@@ -371,7 +371,7 @@ func sourceEdit() {
 
 /// The source as the app will store it, or the reason it can't be. The app checks again on save.
 func valid(_ source: Source) -> Source {
-    do { return try source.validated() } catch { fail((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
+    do { return try source.validated() } catch { fail(error.localizedDescription) }
 }
 
 func sourceShow() {
@@ -434,7 +434,7 @@ func decodeSource(_ path: String) -> Source {
 
 extension Double {
     /// `85`, not `85.0`.
-    var clean: String { self == rounded() ? String(Int(self)) : String(self) }
+    var clean: String { isFinite && self == rounded() ? String(Int(self)) : String(self) }
 }
 
 extension MetricSetting {
@@ -697,7 +697,7 @@ func claudeCommand() {
         default: fail("use: velto claude connect, disconnect or status")
         }
     } catch {
-        fail((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        fail(error.localizedDescription)
     }
 }
 

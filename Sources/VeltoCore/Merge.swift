@@ -34,7 +34,7 @@ public enum SnapshotMerge {
         guard case .success(let checked) = result else {
             // A failed check changes nothing but the error: cached alerts and checks stay, marked as such.
             if case .failure(let error) = result {
-                next.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                next.error = error.localizedDescription
                 next.retryUntil = (error as? FetchError)?.retryUntil
             }
             return MergeResult(source: next, started: [], ended: [], escalated: [])

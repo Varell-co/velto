@@ -46,7 +46,7 @@ final class AgentSessionsModel: ObservableObject {
                 })
                 error = nil
             } catch {
-                self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.error = error.localizedDescription
             }
             loaded = true
         }

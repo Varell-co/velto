@@ -87,10 +87,6 @@ public enum Control {
         public init(id: UUID, message: String? = nil, error: String? = nil) { self.id = id; self.message = message; self.error = error }
     }
 
-    public static func encode<T: Encodable>(_ value: T) -> Data? { try? JSONEncoder.control.encode(value) }
-
-    public static func decode<T: Decodable>(_ type: T.Type, from data: Data) -> T? { try? Store.decoder.decode(type, from: data) }
-
     /// Why saving this source from the terminal needs a click in the app, or nil. Asked for a token
     /// command that is new or changed (it will run on this Mac), and for a move to another server of a
     /// source with a stored secret (which is then deleted, so it is never sent there).

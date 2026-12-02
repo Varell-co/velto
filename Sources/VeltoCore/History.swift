@@ -88,12 +88,8 @@ public enum History {
         return events.filter { ids.contains($0.sourceID) }
     }
 
-    /// How often this alert of this source started firing in the last hour. Alert ids are only unique
+    /// How often each alert of each source started firing in the last hour. Alert ids are only unique
     /// within a source: two Prometheus servers can both fire `HighMemoryUsage` for the same labels.
-    public static func flapCount(sourceID: UUID, alertID: String, events: [HistoryEvent], now: Date) -> Int {
-        flapCounts(events: events, now: now)[sourceID]?[alertID] ?? 0
-    }
-
     static func flapCounts(events: [HistoryEvent], now: Date) -> [UUID: [String: Int]] {
         var counts: [UUID: [String: Int]] = [:]
         for event in events where event.kind == .fired && event.at <= now && now.timeIntervalSince(event.at) < flapWindow {

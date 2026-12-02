@@ -76,7 +76,7 @@ extension PrometheusQueryIntegration {
         do {
             return try TargetHealth.check(from: try await Fetcher.send(source.request(for: url, credentials: credentials), for: source))
         } catch {
-            return TargetHealth.check(error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return TargetHealth.check(error: error.localizedDescription)
         }
     }
 
@@ -89,7 +89,7 @@ extension PrometheusQueryIntegration {
             }
             return query.check(value: query.worst(of: try QueryParser.values(data)))
         } catch {
-            return query.check(error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return query.check(error: error.localizedDescription)
         }
     }
 }
@@ -101,9 +101,6 @@ extension SourceKind {
 }
 
 extension Source {
-    /// The Prometheus HTTP API root, when the connector supports pinned queries.
-    public var prometheusAPI: String? { kind.queryIntegration?.prometheusAPI(for: self) }
-
     public func queryURL(_ query: String) -> URL? { kind.queryIntegration?.queryURL(query, for: self) }
 }
 

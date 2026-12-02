@@ -119,7 +119,7 @@ import Testing
           "status":{"state":"active"}},
          {"labels":{"alertname":"Silenced"},"startsAt":"2027-01-15T07:55:00Z","status":{"state":"suppressed"}}]
         """.utf8)
-        let fromGrafana = try AlertParser.alertmanagerV2(grafana)
+        let fromGrafana = try AlertParser.alertmanagerResult(grafana).alerts
         #expect(fromGrafana.count == 1 && fromGrafana[0].id == "abc123", "only active Grafana alerts, fingerprint as id")
         #expect(fromGrafana[0].url?.hasPrefix("https://g.example.com") == true && fromGrafana[0].target == "Homelab", "link and folder")
 

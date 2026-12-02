@@ -43,7 +43,7 @@ public struct LiteLLM: Integration {
     /// run out of: it is "no budget", not 0 %.
     public static func parse(_ data: Data, settings: MetricSetting) throws -> Check {
         guard let info = try? JSONDecoder().decode(Response.self, from: data).info else { throw FetchError.unexpectedResponse }
-        let name = info.key_alias.flatMap { $0.isEmpty ? nil : $0 } ?? "Key budget"
+        let name = info.key_alias?.nonEmpty ?? "Key budget"
         let spend = info.spend ?? 0
         guard let budget = info.max_budget, budget > 0 else {
             return Check(id: "litellm.budget", name: name, display: "no budget", state: .unknown,

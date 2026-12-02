@@ -524,15 +524,7 @@ private struct AlertRow: View {
                 }
                 Divider()
             }
-            Button("Copy Alert Name") { copy(alert.name) }
-            Button("Copy Labels") { copy(alert.labels.sorted { $0.key < $1.key }.map { "\($0.key)=\"\($0.value)\"" }.joined(separator: ", ")) }
-            if !alert.annotations.isEmpty {
-                Button("Copy Annotations") { copy(alert.annotations.sorted { $0.key < $1.key }.map { "\($0.key)=\"\($0.value)\"" }.joined(separator: "\n")) }
-            }
-            if url != nil || runbook != nil || dashboard != nil { Divider() }
-            if let url { Button(url == explore ? "Open in Explore" : "Open") { open(url) } }
-            if let runbook { Button("Open Runbook") { open(runbook) } }
-            if let dashboard { Button("Open Dashboard") { open(dashboard) } }
+            AlertCopyOpenItems(alert: alert, url: url, explore: explore, runbook: runbook, dashboard: dashboard, open: open)
         }
         .accessibilityLabel("\(alert.severity.label) alert \(alert.name). \(subtitle)")
     }
@@ -544,11 +536,33 @@ private struct AlertRow: View {
         return [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }, alert.owner, alert.environment]
             .compactMap { $0 }.joined(separator: " · ")
     }
+}
 
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+/// The copy and open items of an alert's context menu, in the menu and the main window.
+struct AlertCopyOpenItems: View {
+    let alert: Alert
+    let url: URL?
+    let explore: URL?
+    let runbook: URL?
+    let dashboard: URL?
+    let open: (URL) -> Void
+
+    var body: some View {
+        Button("Copy Alert Name") { copyToPasteboard(alert.name) }
+        Button("Copy Labels") { copyToPasteboard(alert.labels.sorted { $0.key < $1.key }.map { "\($0.key)=\"\($0.value)\"" }.joined(separator: ", ")) }
+        if !alert.annotations.isEmpty {
+            Button("Copy Annotations") { copyToPasteboard(alert.annotations.sorted { $0.key < $1.key }.map { "\($0.key)=\"\($0.value)\"" }.joined(separator: "\n")) }
+        }
+        if url != nil || runbook != nil || dashboard != nil { Divider() }
+        if let url { Button(url == explore ? "Open in Explore" : "Open") { open(url) } }
+        if let runbook { Button("Open Runbook") { open(runbook) } }
+        if let dashboard { Button("Open Dashboard") { open(dashboard) } }
     }
+}
+
+func copyToPasteboard(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
 }
 
 /// "Silenced until 13:00 · Undo", or why the silence failed. Clears itself after 10 seconds.

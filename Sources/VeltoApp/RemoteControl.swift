@@ -35,7 +35,7 @@ final class RemoteControl {
             try server.start()
             self.server = server
         } catch {
-            NSLog("Velto: %@", (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            NSLog("Velto: %@", error.localizedDescription)
         }
     }
 
@@ -43,7 +43,7 @@ final class RemoteControl {
 
     private func handle(_ request: Control.Request) async -> Control.Reply {
         do { return Control.Reply(id: request.id, message: try await perform(request.command)) }
-        catch { return Control.Reply(id: request.id, error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
+        catch { return Control.Reply(id: request.id, error: error.localizedDescription) }
     }
 
     private func require(_ title: String, _ detail: String, action: String) throws {
@@ -138,7 +138,7 @@ final class RemoteControl {
                 let parts = [Format.count(result.total, "alert") + " firing"] + (result.checks.isEmpty ? [] : [Format.count(result.checks.count, "check")])
                 return "\(source.displayName) · connected · " + parts.joined(separator: " · ")
             case .failure(let error):
-                throw ControlError("\(source.displayName) · " + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription))
+                throw ControlError("\(source.displayName) · " + error.localizedDescription)
             }
         case .importSources(let data):
             let preview = try Backup.sources(from: data, existing: monitor.config.sources)

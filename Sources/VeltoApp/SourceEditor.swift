@@ -350,7 +350,7 @@ struct SourceEditor: View {
                 secret = value
                 keychainError = nil
             }
-            catch { keychainError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
+            catch { keychainError = error.localizedDescription }
             if source.name.isEmpty && source.url.isEmpty { nameFocused = true }
         }
         .onChange(of: source.kind) { kind in
@@ -467,7 +467,7 @@ struct SourceEditor: View {
             guard Source.isCurrent(source, secret: secret, self.source, secret: self.secret) else { return }
             switch result {
             case .success(let result): testResult = .success(result.total + result.checks.filter(\.state.isBreach).count)
-            case .failure(let error): testResult = .failure((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            case .failure(let error): testResult = .failure(error.localizedDescription)
             }
         }
     }
@@ -731,7 +731,7 @@ private struct RepoChecklist: View {
         .frame(width: 380)
         .task {
             do { choices = try await Monitor.repositories(for: source) }
-            catch { self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
+            catch { self.error = error.localizedDescription }
             loading = false
         }
     }
@@ -1276,8 +1276,7 @@ private struct Snippet: View {
                 Text(title).font(.system(size: 13, weight: .medium))
                 Spacer()
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(code, forType: .string)
+                    copyToPasteboard(code)
                     withAnimation(Glass.easeOut()) { copied = true }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { withAnimation(Glass.easeOut()) { copied = false } }
                 } label: {

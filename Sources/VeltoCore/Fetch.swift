@@ -127,10 +127,6 @@ public enum AlertParser {
     }
 
     /// Alertmanager v2 `/api/v2/alerts`: standalone, Mimir's, and Grafana's built-in one, which answers in the same shape.
-    public static func alertmanagerV2(_ data: Data) throws -> [Alert] {
-        try alertmanagerResult(data).alerts
-    }
-
     static func alertmanagerResult(_ data: Data, grouped: Bool = false) throws -> SourceResult {
         struct Group: Decodable { let alerts: [GrafanaAlert] }
         let decoder = JSONDecoder()
@@ -172,7 +168,7 @@ public enum AlertParser {
         return Alert(id: fingerprint ?? identity(labels), name: labels["alertname"] ?? "Unnamed alert",
                      severity: Severity(label: severityLabel), severityLabel: severityLabel, target: target,
                      summary: summary, activeAt: activeAt.flatMap(parseDate),
-                     url: url.flatMap { $0.isEmpty ? nil : $0 }, labels: labels, annotations: annotations)
+                     url: url?.nonEmpty, labels: labels, annotations: annotations)
     }
 
     /// Prometheus has no fingerprint in this API; the full label set is what makes an alert unique.

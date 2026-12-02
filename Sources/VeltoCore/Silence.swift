@@ -8,20 +8,9 @@ public enum SilenceRequest {
     /// silenced, never a look-alike from another instance.
     public static func make(source: Source, alert: Alert, until: Date, now: Date = Date(), user: String,
                             credentials: Credentials = Credentials()) -> URLRequest? {
-        guard let base = source.alertmanagerBase, let url = URL(string: base + "/api/v2/silences"), !alert.labels.isEmpty else { return nil }
-        struct Matcher: Encodable { let name: String; let value: String; let isEqual: Bool; let isRegex: Bool }
-        struct Body: Encodable { let matchers: [Matcher]; let startsAt: String; let endsAt: String; let createdBy: String; let comment: String }
-        let formatter = ISO8601DateFormatter()
-        let body = Body(matchers: alert.labels.sorted { $0.key < $1.key }.map { Matcher(name: $0.key, value: $0.value, isEqual: true, isRegex: false) },
-                        startsAt: formatter.string(from: now), endsAt: formatter.string(from: until),
-                        createdBy: user, comment: comment)
-        var request = source.request(for: url, credentials: credentials)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        request.httpBody = try? encoder.encode(body)
-        return request
+        guard !alert.labels.isEmpty else { return nil }
+        return make(source: source, matchers: alert.labels.sorted { $0.key < $1.key }.map { LabelMatcher($0.key, .equal, $0.value) },
+                    until: until, now: now, user: user, credentials: credentials)
     }
 
     /// DELETE `{base}/api/v2/silence/{id}`: the Undo.

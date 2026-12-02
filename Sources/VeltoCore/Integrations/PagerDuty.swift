@@ -65,11 +65,6 @@ public struct PagerDuty: Integration {
     }
 
     /// Triggered high urgency is critical, triggered low urgency a warning, acknowledged is info.
-    public static func parse(_ data: Data) throws -> [Alert] {
-        guard let response = try? JSONDecoder().decode(Response.self, from: data) else { throw FetchError.unexpectedResponse }
-        return alerts(response)
-    }
-
     private static func alerts(_ response: Response) -> [Alert] {
         response.incidents.compactMap { incident -> Alert? in
             let severity: Severity

@@ -193,7 +193,7 @@ public enum ProbeRunner {
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             return probe.check(probe.statusIsUp(status) ? .ok : .crit, "\(status) · \(ms) ms", value: Double(status))
         } catch {
-            return probe.check(.crit, "down", message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return probe.check(.crit, "down", message: error.localizedDescription)
         }
     }
 

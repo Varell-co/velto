@@ -57,7 +57,7 @@ import Testing
         #expect(try SilenceRequest.silenceID(from: Data(#"{"silenceID":"s1"}"#.utf8)) == "s1", "silence response")
 
         let v2 = Data(#"[{"labels":{"alertname":"X","severity":"critical"},"annotations":{},"startsAt":"2027-01-15T07:55:00Z","fingerprint":"f1","status":{"state":"active","silencedBy":[],"inhibitedBy":[]}}]"#.utf8)
-        #expect(try AlertParser.alertmanagerV2(v2).first?.id == "f1", "alertmanager v2 parses")
+        #expect(try AlertParser.alertmanagerResult(v2).alerts.first?.id == "f1", "alertmanager v2 parses")
         let vmalert = Data(#"{"status":"success","data":{"alerts":[{"state":"firing","name":"VMAlert","value":"1","labels":{"alertname":"VMAlert"},"annotations":{},"activeAt":"2027-01-15T07:00:00Z","id":"123","rule_id":"9","group_id":"8","expression":"up == 0","source":"http://vmalert"}]}}"#.utf8)
         #expect(try AlertParser.prometheus(vmalert).first?.name == "VMAlert", "vmalert parses as prometheus")
         let loki = Data(#"{"status":"success","data":{"alerts":[{"labels":{"alertname":"LogErrors","severity":"warning"},"annotations":{"summary":"errors"},"state":"firing","activeAt":"2027-01-15T07:00:00.123456789Z","value":"5e+00"}]}}"#.utf8)

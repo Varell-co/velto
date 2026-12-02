@@ -294,7 +294,7 @@ final class Monitor: ObservableObject {
             _ = try await createSilence(matchers: matchers, in: sourceID, until: until, comment: comment)
             return nil
         } catch {
-            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return error.localizedDescription
         }
     }
 
@@ -593,7 +593,7 @@ final class Monitor: ObservableObject {
             notify(SilenceNotice(sourceID: sourceID, silenceID: id, message: "Silenced until \(Format.until(until))"))
             refresh()
         } catch {
-            notify(SilenceNotice(sourceID: sourceID, silenceID: nil, message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription))
+            notify(SilenceNotice(sourceID: sourceID, silenceID: nil, message: error.localizedDescription))
         }
     }
 
@@ -602,7 +602,7 @@ final class Monitor: ObservableObject {
         do {
             try await expire(silence: id, in: sourceID)
         } catch {
-            notify(SilenceNotice(sourceID: sourceID, silenceID: nil, message: "Undo failed · " + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)))
+            notify(SilenceNotice(sourceID: sourceID, silenceID: nil, message: "Undo failed · " + error.localizedDescription))
         }
     }
 
@@ -657,7 +657,7 @@ final class Monitor: ObservableObject {
     /// For a pinned query's "Test" in Settings: its current value, nothing saved.
     nonisolated static func test(_ query: PinnedQuery, on source: Source) async -> Check {
         do { return await Fetcher.check(query, for: source, credentials: try await Secrets.credentials(for: source)) }
-        catch { return query.check(error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
+        catch { return query.check(error: error.localizedDescription) }
     }
 
     /// For "Add from your repositories": the user's recently active repos on a CI source's host.
