@@ -41,7 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         })
     static let menuBarCountKey = "menuBarCount"
 
-    func applicationWillTerminate(_ notification: Notification) { remote.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        monitor.flushEditorWrites()
+        remote.stop()
+    }
 
     /// Links in the menu and the main window come from servers: only http(s) ones open.
     static func openWeb(_ url: URL) {
@@ -108,8 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         notifier.start()
         // Staleness depends on the clock, not only on new data, so the title is re-evaluated regularly.
-        clock = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self.map { $0.updateStatusItem($0.monitor.snapshot) } }
+        clock = RunLoopTimer.schedule(interval: 15, repeats: true) { [weak self] in
+            if let self { updateStatusItem(monitor.snapshot) }
         }
         remote.start()
         DistributedNotificationCenter.default().addObserver(forName: Store.refreshNotification, object: nil, queue: .main) { [weak self] _ in

@@ -215,7 +215,7 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 
 - **Turn a source off** with its switch on the Sources page or in its editor. It keeps its settings, token and snoozes. Turning off or removing a source withdraws its alert notifications and closes its alerts in history. Removing a source asks first, and offers turning it off instead.
 - **Menu bar count:** each source's editor has **Menu bar** settings. **Count in menu bar** off leaves the source out of the menu bar count, `velto status` and the xbar, Starship and Waybar lines; **Count only** counts just its warning and critical (or critical) alerts and breached checks. Alerts without a severity, and a command source's unlisted items, always count. The menu and `velto sources` still list and count everything per source. From the terminal: `velto source edit Tickets --count-in-menu-bar off` or `--min-severity critical`.
-- **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** always checks every source.
+- **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** checks every source. Each source updates the menu and the snapshot as soon as its check finishes. Velto treats cached results dated in the future as stale after a backward clock change.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
 - **Reorder** with Move Up and Move Down in the right-click menu. The order applies to the menu and `velto alerts`.
 - **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`. Imported sources with a token command, a command source's command, an availability command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
@@ -295,7 +295,7 @@ velto unsilence <silence-id> --source Prod
 velto pause --for 1h                          # pause notifications · velto resume
 ```
 
-`--for` takes `30m`, `4h`, `2d`, `1w`, `tomorrow` or a time like `14:30` (the next one); the default is 1 hour. `resolved` requires a matching alert and lasts until none matches. Use one selector form at a time. An alert name snoozes every alert with that name in its source, like the menu's "every alert with this name"; when the name fires in more than one source, add `--source`. Silencing several alerts that share a name needs `--target` for one or `--name` for all.
+`--for` takes `30m`, `4h`, `2d`, `1w`, `tomorrow` or a local clock time like `14:30` (the next occurrence, including on daylight-saving transition days). The default is 1 hour. `resolved` requires a matching alert and lasts until none matches. Use one selector form at a time. An alert name snoozes every alert with that name in its source, like the menu's "every alert with this name"; when the name fires in more than one source, add `--source`. Silencing several alerts that share a name needs `--target` for one or `--name` for all.
 
 Sources:
 

@@ -5,6 +5,19 @@ import Testing
 
 extension VeltoHome {
     @Suite struct StoreTests {
+        @Test("#24: saving identical snapshot bytes leaves the modification time alone") func unchangedSnapshot() throws {
+            try VeltoHome.withTemporaryHome {
+                let snap = snapshot([ok(prod, [critical])])
+                try Store.save(snap)
+                let path = Store.snapshotURL.path
+                let files = FileManager.default
+                let previous = Date(timeIntervalSince1970: 1_700_000_000)
+                try files.setAttributes([.modificationDate: previous], ofItemAtPath: path)
+                try Store.save(snap)
+                #expect(try files.attributesOfItem(atPath: path)[.modificationDate] as? Date == previous)
+            }
+        }
+
         @Test("Config and snapshot files") func store() throws {
             try VeltoHome.withTemporaryHome {
                 #expect(try Store.loadSnapshot() == nil && Store.loadConfig() == nil, "empty home")

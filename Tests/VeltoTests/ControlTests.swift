@@ -3,6 +3,18 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct ControlTests {
+    @Test("#32: snooze clock times follow local time across both DST transitions") func daylightSavingSnooze() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Berlin"))
+        for (month, day) in [(3, 29), (10, 25)] {
+            let current = try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 13, minute: 45)))
+            let expected = try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 14, minute: 30)))
+            #expect(Parse.until("14:30", now: current, calendar: calendar) == expected)
+            let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: expected))
+            #expect(Parse.until("14:30", now: expected, calendar: calendar) == tomorrow)
+        }
+    }
+
     var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!

@@ -275,6 +275,7 @@ private struct HeaderActions: View {
 private struct Page<Accessory: View, Content: View>: View {
     let title: String
     let subtitle: String
+    var liveSubtitle: ((Date) -> String)?
     @ViewBuilder let accessory: Accessory
     @ViewBuilder let content: Content
 
@@ -283,7 +284,11 @@ private struct Page<Accessory: View, Content: View>: View {
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.system(size: 26, weight: .bold)).tracking(-0.4)
-                    Text(subtitle).font(.system(size: 13)).foregroundStyle(Glass.muted).lineLimit(1)
+                    Group {
+                        if let liveSubtitle { LiveTime { Text(liveSubtitle($0)) } }
+                        else { Text(subtitle) }
+                    }
+                    .font(.system(size: 13)).foregroundStyle(Glass.muted).lineLimit(1)
                 }
                 Spacer(minLength: 12)
                 accessory
@@ -306,13 +311,13 @@ private struct OverviewPage: View {
     let header: HeaderActions
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let status = Status(snapshot: monitor.snapshot, now: context.date)
-            Page(title: "Overview", subtitle: status.detail(now: context.date)) { header } content: {
+        SnapshotTimeline(snapshot: monitor.snapshot, pauseUntil: monitor.config.notificationsPausedUntil) { now in
+            let status = Status(snapshot: monitor.snapshot, now: now)
+            Page(title: "Overview", subtitle: "", liveSubtitle: { status.detail(now: $0) }) { header } content: {
                 VStack(alignment: .leading, spacing: 18) {
                     hero(status)
-                    stats(status, now: context.date)
-                    MenuBarCard(monitor: monitor, status: status, showMenu: actions.showMenu)
+                    stats(status, now: now)
+                    MenuBarCard(monitor: monitor, status: status, now: now, showMenu: actions.showMenu)
                     cards
                 }
                 .frame(maxWidth: 1040, alignment: .leading)
@@ -381,8 +386,10 @@ private struct OverviewPage: View {
             StatTile(icon: "checkmark.circle.fill", tint: Glass.healthy, label: "Sources OK",
                      value: "\(status.healthySources)/\(status.sources)",
                      detail: status.paused == 0 ? nil : "\(status.paused) paused")
-            StatTile(icon: "clock.fill", tint: Theme.iris, label: "Last checked",
-                     value: status.checkedAt.map { Format.ago($0, now: now) } ?? "Never")
+            LiveTime { date in
+                StatTile(icon: "clock.fill", tint: Theme.iris, label: "Last checked",
+                         value: status.checkedAt.map { Format.ago($0, now: date) } ?? "Never")
+            }
         }
     }
 
@@ -437,6 +444,7 @@ private struct StatTile: View {
 private struct MenuBarCard: View {
     @ObservedObject var monitor: Monitor
     let status: Status
+    let now: Date
     let showMenu: () -> Void
     @StateObject private var router = MenuRouter()
 
@@ -476,7 +484,9 @@ private struct MenuBarCard: View {
                     .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
                     Image(systemName: "wifi")
                     Image(systemName: "battery.100")
-                    Text(Date.now.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
+                    TimelineView(.everyMinute) { context in
+                        Text(context.date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
+                    }
                 }
                 .font(.system(size: 12, weight: .medium))
                 .padding(.horizontal, 14)
@@ -485,7 +495,7 @@ private struct MenuBarCard: View {
                 // The real panel, minus its utility rows: header and sources are what the preview is for.
                 MenuView(monitor: monitor, router: router,
                          actions: MenuActions(refresh: { monitor.refresh() }, settings: { _ in }, open: { _ in }, quit: {}),
-                         isPreview: true)
+                         isPreview: true, previewDate: now)
                     .padding(MenuPanel<EmptyView>.padding)
                     .background(PanelBackground(cornerRadius: 22, blending: .withinWindow))
                     .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.1)))
@@ -1089,14 +1099,14 @@ private struct SourceStatusLine: View {
     let state: SourceSnapshot?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            text(now: context.date).font(.system(size: 13)).lineLimit(2)
+        SnapshotTimeline(snapshot: Snapshot(sources: state.map { [$0] } ?? [])) { now in
+            let current = SourceState(source: source, snapshot: state, now: now)
+            LiveTime { text(current, now: $0).font(.system(size: 13)).lineLimit(2) }
         }
     }
 
-    private func text(now: Date) -> Text {
+    private func text(_ current: SourceState, now: Date) -> Text {
         let kind = Text(source.kind.label + " · ").foregroundColor(Glass.muted)
-        let current = SourceState(source: source, snapshot: state, now: now)
         let checked = (state?.lastSuccess ?? state?.lastAttempt).map { " · checked \(Format.ago($0, now: now))" } ?? ""
         switch current {
         case .off: return kind + Text("Off · not checked").foregroundColor(Glass.muted)

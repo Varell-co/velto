@@ -124,6 +124,7 @@ final class RemoteControl {
                             + (storing ? " Velto will send it to \(URL(string: URLText.withScheme(source.url))?.host ?? source.displayName)." : ""),
                         action: storing ? "Store" : "Delete")
             if let secret, storing { try Secrets.write(secret, for: sourceID) } else { try Secrets.delete(sourceID) }
+            monitor.cancelEditorSecret(for: sourceID)
             monitor.refresh()
             return (secret?.isEmpty ?? true ? "Removed the secret of " : "Saved the secret of ") + source.displayName
         case .testSource(let id):

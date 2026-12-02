@@ -3,7 +3,7 @@ import UserNotifications
 import SwiftUI
 import VeltoCore
 
-/// Edits one source. Every change is saved right away; the monitor waits a moment before re-checking.
+/// Edits one source. The monitor saves settled edits and waits a moment before re-checking.
 struct SourceEditor: View {
     @ObservedObject var monitor: Monitor
     @State var source: Source
@@ -13,6 +13,7 @@ struct SourceEditor: View {
     /// The kind before the Type picker changed it, so a switch can tell a default URL from a typed one.
     @State private var kindBefore: SourceKind?
     @State private var secret = ""
+    @State private var enteredSecret: String?
     /// A Keychain read or write that failed, shown under the secret field.
     @State private var keychainError: String?
     @State private var testResult: TestResult?
@@ -186,7 +187,7 @@ struct SourceEditor: View {
                             SecureField("", text: $secret).glassField().frame(width: 360)
                         }
                     }
-                    if let keychainError {
+                    if let keychainError = keychainError ?? monitor.writeFailures["Keychain"] {
                         Label(keychainError, systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 12)).foregroundStyle(Glass.warning)
                             .fixedSize(horizontal: false, vertical: true)
@@ -323,7 +324,12 @@ struct SourceEditor: View {
         .onAppear {
             saved = source
             kindBefore = source.kind
-            do { secret = try Secrets.read(source.id) ?? ""; keychainError = nil }
+            do {
+                let value = try Secrets.read(source.id) ?? ""
+                enteredSecret = value
+                secret = value
+                keychainError = nil
+            }
             catch { keychainError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
             if source.name.isEmpty && source.url.isEmpty { nameFocused = true }
         }
@@ -338,7 +344,7 @@ struct SourceEditor: View {
             testResult = nil
             let old = saved ?? new
             saved = new
-            monitor.update { config in
+            monitor.update(debounceSave: true) { config in
                 if let index = config.sources.firstIndex(where: { $0.id == new.id }) {
                     config.sources[index] = config.sources[index].applying(edit: old, new)
                 }
@@ -352,15 +358,20 @@ struct SourceEditor: View {
             source = current
         }
         .onDisappear {
+            monitor.flushEditorWrites()
             // "Other Source…" left untouched: don't keep an empty source around.
             if let current = monitor.config.sources.first(where: { $0.id == source.id }), current.isBlank {
                 monitor.update { $0.sources.removeAll { $0.id == current.id } }
             }
         }
         .onChange(of: secret) { value in
+            guard value != enteredSecret,
+                  let current = monitor.config.sources.first(where: { $0.id == source.id }),
+                  !Source.serverChanged(current, source), current.auth == source.auth else { return }
+            enteredSecret = value
             testResult = nil
-            do { try Secrets.write(value, for: source.id); keychainError = nil }
-            catch { keychainError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
+            keychainError = nil
+            monitor.queueEditorSecret(value, for: source.id)
         }
     }
 
@@ -417,6 +428,7 @@ struct SourceEditor: View {
     }
 
     private func test() {
+        monitor.flushEditorSecret(for: source.id)
         testing = true
         let source = source
         Task {

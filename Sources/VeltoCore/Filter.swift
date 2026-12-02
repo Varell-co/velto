@@ -49,6 +49,10 @@ public struct AlertGroup: Identifiable, Sendable {
 }
 
 public enum Grouping {
+    public static func filtered(_ source: SourceSnapshot, by filter: AlertFilter) -> [AlertGroup] {
+        group(source.alerts.filter(filter.matches), scope: source.id.uuidString)
+    }
+
     /// Groups by `alertname` in first-seen order, so the existing worst-first sort is kept.
     public static func group(_ alerts: [Alert], scope: String = "") -> [AlertGroup] {
         var order: [String] = []

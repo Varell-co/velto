@@ -69,7 +69,15 @@ public enum Store {
     /// Atomic replace, so a status line reading mid-write sees the old file or the new one, never half.
     /// Owner-only permissions: the config names internal hosts even though it holds no secrets.
     private static func write<T: Encodable>(_ value: T, to url: URL) throws {
-        try writeData(encoder.encode(value), to: url)
+        let data = try encoder.encode(value)
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+           attributes[.type] as? FileAttributeType == .typeRegular,
+           (attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600,
+           (attributes[.size] as? NSNumber)?.intValue == data.count,
+           (try? Data(contentsOf: url)) == data {
+            return
+        }
+        try writeData(data, to: url)
     }
 
     static func writeData(_ data: Data, to url: URL) throws {

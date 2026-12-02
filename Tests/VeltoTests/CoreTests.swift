@@ -3,6 +3,41 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct CoreTests {
+    @Test("#76: a backward clock jump makes checks due and the cached status stale") func backwardClock() {
+        let future = now.addingTimeInterval(3600)
+        let cached = Snapshot(checkedAt: future, sources: [ok(prod, [])])
+        #expect(Config().isDue(prod, lastChecked: future, now: now))
+        #expect(Status(snapshot: cached, now: now).health == .stale)
+        #expect(Format.ago(future, now: now) == "just now")
+    }
+
+    @Test("#26: an in-flight source does not block another due source") func dueSources() {
+        let config = Config(sources: [prod, lab])
+        #expect(config.dueSources(lastPolled: [:], inFlight: [prod.id], now: now).map(\.id) == [lab.id])
+        #expect(config.dueSources(lastPolled: [lab.id: now], inFlight: [prod.id], now: now).isEmpty)
+    }
+
+    @Test("#25: filtered groups keep first-seen order and source identity") func filteredGroups() {
+        let a = Alert(id: "a", name: "QueueFull", severity: .critical)
+        let b = Alert(id: "b", name: "DiskFull", severity: .warning)
+        let c = Alert(id: "c", name: "QueueFull", severity: .warning)
+        let ignored = Alert(id: "d", name: "QueueFull", severity: .info)
+        let source = ok(prod, [a, b, c, ignored])
+        let groups = Grouping.filtered(source, by: AlertFilter(minimum: .warning))
+        #expect(groups.map(\.name) == ["QueueFull", "DiskFull"])
+        #expect(groups.map(\.id) == ["\(prod.id.uuidString)/QueueFull", "\(prod.id.uuidString)/DiskFull"])
+        #expect(groups.map { $0.alerts.map(\.id) } == [["a", "c"], ["b"]])
+    }
+
+    @Test("#91: long snooze dates use Gregorian months on a Persian system calendar") func gregorianSnoozeDate() throws {
+        let iso = ISO8601DateFormatter()
+        let current = try #require(iso.date(from: "2026-11-30T12:00:00Z"))
+        let until = try #require(iso.date(from: "2026-12-10T12:00:00Z"))
+        var calendar = Calendar(identifier: .persian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        #expect(Format.until(until, now: current, calendar: calendar) == "10 Dec 12:00")
+    }
+
     @Test("Severity labels and order") func severity() {
         #expect(Severity(label: "critical") == .critical && Severity(label: "page") == .critical, "critical spellings")
         #expect(Severity(label: "2 - High") == .critical && Severity(label: "3 - Moderate") == .warning, "ServiceNow-style priorities")

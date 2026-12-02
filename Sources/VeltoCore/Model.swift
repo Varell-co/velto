@@ -303,7 +303,12 @@ extension Config {
     /// 30 s source checked by a 5 s tick runs every 30 s, not every 35.
     public func isDue(_ source: Source, lastChecked: Date?, now: Date) -> Bool {
         guard let lastChecked else { return true }
-        return now.timeIntervalSince(lastChecked) >= TimeInterval(interval(for: source)) - Config.schedulerTick / 2
+        let elapsed = now.timeIntervalSince(lastChecked)
+        return elapsed < 0 || elapsed >= TimeInterval(interval(for: source)) - Config.schedulerTick / 2
+    }
+
+    public func dueSources(lastPolled: [UUID: Date], inFlight: Set<UUID>, now: Date) -> [Source] {
+        sources.filter { $0.isActive && !inFlight.contains($0.id) && isDue($0, lastChecked: lastPolled[$0.id], now: now) }
     }
 
     /// The shortest interval of the sources that are checked: how often the snapshot is written at least,

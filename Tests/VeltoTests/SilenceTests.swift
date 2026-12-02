@@ -3,6 +3,19 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct SilenceTests {
+    @Test("#24: repeated regex matches reuse the compiled pattern and keep their result") func cachedRegex() throws {
+        let pattern = "Worker-[0-9]+"
+        let original = try #require(LabelMatcher.regex(pattern))
+        let matcher = LabelMatcher("alertname", .regex, pattern)
+        let hit = Alert(id: "hit", name: "Worker-42", severity: .warning)
+        let miss = Alert(id: "miss", name: "Worker-stopped", severity: .warning)
+        for _ in 0..<4 {
+            #expect(LabelMatcher.regex(pattern) === original)
+            #expect(matcher.matches(hit))
+            #expect(!matcher.matches(miss))
+        }
+    }
+
     func alert(_ id: String, _ name: String, _ labels: [String: String]) -> Alert {
         var alert = Alert(id: id, name: name, severity: .warning)
         alert.labels = labels

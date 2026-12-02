@@ -49,39 +49,51 @@ struct MenuView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let width: CGFloat = 320
 
+    var previewDate: Date?
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(spacing: 0) {
-                ZStack(alignment: .top) {
-                    page(now: context.date)
-                        .id(router.route)
-                        // Reduced motion keeps the crossfade and drops the slide.
-                        .transition(reduceMotion ? .opacity : .asymmetric(
-                            insertion: .move(edge: router.forward ? .trailing : .leading).combined(with: .opacity),
-                            removal: .move(edge: router.forward ? .leading : .trailing).combined(with: .opacity)))
-                }
-                .clipped()
-                if let notice = monitor.silenceNotice { SilenceBanner(monitor: monitor, notice: notice) }
-                if let until = monitor.config.notificationsPausedUntil, until > context.date {
-                    PausedBanner(until: until) { monitor.pauseNotifications(until: nil) }
-                }
-                if !isPreview {
-                    Divider().padding(.horizontal, 6).padding(.vertical, 6)
-                    footer
-                }
-            }
-            // ⌘N has no row of its own: Add Source… lives in the header's context menu.
-            .background {
-                if !isPreview {
-                    Button("Add Source…") { actions.settings(true) }
-                        .keyboardShortcut("n")
-                        .opacity(0)
-                        .frame(width: 0, height: 0)
-                        .accessibilityHidden(true)
+        Group {
+            if let previewDate {
+                panel(now: previewDate)
+            } else {
+                SnapshotTimeline(snapshot: monitor.snapshot, pauseUntil: monitor.config.notificationsPausedUntil) { now in
+                    panel(now: now)
                 }
             }
         }
         .frame(width: Self.width)
+    }
+
+    private func panel(now: Date) -> some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                page(now: now)
+                    .id(router.route)
+                    // Reduced motion keeps the crossfade and drops the slide.
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .move(edge: router.forward ? .trailing : .leading).combined(with: .opacity),
+                        removal: .move(edge: router.forward ? .leading : .trailing).combined(with: .opacity)))
+            }
+            .clipped()
+            if let notice = monitor.silenceNotice { SilenceBanner(monitor: monitor, notice: notice) }
+            if let until = monitor.config.notificationsPausedUntil, until > now {
+                PausedBanner(until: until) { monitor.pauseNotifications(until: nil) }
+            }
+            if !isPreview {
+                Divider().padding(.horizontal, 6).padding(.vertical, 6)
+                footer
+            }
+        }
+        // ⌘N has no row of its own: Add Source… lives in the header's context menu.
+        .background {
+            if !isPreview {
+                Button("Add Source…") { actions.settings(true) }
+                    .keyboardShortcut("n")
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     @ViewBuilder private func page(now: Date) -> some View {
@@ -103,7 +115,15 @@ struct MenuView: View {
                         Text("velto").font(.system(size: 19, weight: .semibold))
                         HStack(spacing: 6) {
                             StatusDot(color: Theme.color(for: status))
-                            Text(summary(status, now: now) + newSuffix(now: now)).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                            let suffix = newSuffix(status, now: now)
+                            Group {
+                                if status.health == .stale {
+                                    LiveTime { Text(summary(status, now: $0) + suffix) }
+                                } else {
+                                    Text(summary(status, now: now) + suffix)
+                                }
+                            }
+                            .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -145,8 +165,8 @@ struct MenuView: View {
                         if let link { Button("Open Dashboard") { actions.open(link) } }
                         if !source.firing(now: now).isEmpty {
                             Menu("Snooze All in \(source.name)") {
-                                ForEach(Snooze.presets(now: now), id: \.label) { preset in
-                                    Button(preset.label) { monitor.snoozeAll(in: source.id, until: preset.until) }
+                                ForEach(Snooze.presets(), id: \.label) { preset in
+                                    Button(preset.label) { monitor.snoozeAll(in: source.id, until: liveDeadline(preset)) }
                                 }
                             }
                         }
@@ -196,9 +216,9 @@ struct MenuView: View {
         }
     }
 
-    private func newSuffix(now: Date) -> String {
+    private func newSuffix(_ status: Status, now: Date) -> String {
         let new = monitor.snapshot.firing(now: now).filter { $0.isNew(now: now) }.count
-        let snoozed = Status(snapshot: monitor.snapshot, now: now).snoozed
+        let snoozed = status.snoozed
         return (new == 0 ? "" : " · \(new) new") + (snoozed == 0 ? "" : " · \(snoozed) snoozed")
     }
 
@@ -239,12 +259,17 @@ private struct SourcePage: View {
         let link = config.flatMap { URL(string: $0.linkURL) }.flatMap { $0.scheme == nil ? nil : $0 }
         VStack(alignment: .leading, spacing: 0) {
             BackHeader(title: source?.name ?? "Source",
-                       subtitle: [(config?.kind.label).flatMap { $0 == source?.name ? nil : $0 }, source?.lastSuccess.map { "checked \(Format.ago($0, now: now))" }].compactMap { $0 }.joined(separator: " · "),
+                       subtitle: { date in
+                           [(config?.kind.label).flatMap { $0 == source?.name ? nil : $0 },
+                            source?.lastSuccess.map { "checked \(Format.ago($0, now: date))" }].compactMap { $0 }.joined(separator: " · ")
+                       },
                        back: { router.go(.root) }, edit: edit)
             if let source {
                 if let reason = source.pausedReason {
-                    Label("Paused · \(reason)" + (source.lastSuccess.map { " · last checked \(Format.ago($0, now: now))" } ?? ""),
-                          systemImage: "pause.circle")
+                    LiveTime { date in
+                        Label("Paused · \(reason)" + (source.lastSuccess.map { " · last checked \(Format.ago($0, now: date))" } ?? ""),
+                              systemImage: "pause.circle")
+                    }
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 12)
@@ -260,7 +285,7 @@ private struct SourcePage: View {
                 }
                 let resolved = source.resolved.filter { now.timeIntervalSince($0.resolvedAt) < SnapshotMerge.resolvedWindow }
                 let filter = MenuFilter.decode(filterData)
-                let shown = source.alerts.filter(filter.matches)
+                let groups = Grouping.filtered(source, by: filter)
                 if source.alerts.count > 1 || (filter.isActive && !source.alerts.isEmpty) {
                     FilterBar(filter: MenuFilter.binding($filterData), environments: AlertFilter.environments(in: source.alerts))
                 }
@@ -269,10 +294,10 @@ private struct SourcePage: View {
                               : source.error == nil ? "No firing alerts" : "No cached alerts")
                 } else {
                     AlertList {
-                        if shown.isEmpty && !source.kind.checksOnly && source.unlisted == 0 {
+                        if groups.isEmpty && !source.kind.checksOnly && source.unlisted == 0 {
                             EmptyNote(text: !source.alerts.isEmpty ? "No alerts match the filter" : source.error == nil ? "No firing alerts" : "No cached alerts")
                         }
-                        AlertRows(monitor: monitor, alerts: shown, sourceID: source.id, config: config, now: now, dimmed: source.error != nil || source.isPaused,
+                        AlertRows(monitor: monitor, groups: groups, sourceID: source.id, config: config, now: now, dimmed: source.error != nil || source.isPaused,
                                   link: link, open: open, expanded: $expanded)
                         if source.unlisted > 0 { EmptyNote(text: "\(source.unlisted) more not listed") }
                         if !source.checks.isEmpty {
@@ -303,18 +328,25 @@ private struct AllAlertsPage: View {
     var body: some View {
         let status = Status(snapshot: monitor.snapshot, now: now)
         VStack(alignment: .leading, spacing: 0) {
-            BackHeader(title: status.firing == 0 ? "Alerts" : "\(status.firing) firing", subtitle: status.detail(now: now), back: { router.go(.root) })
+            BackHeader(title: status.firing == 0 ? "Alerts" : "\(status.firing) firing", subtitle: { status.detail(now: $0) },
+                       back: { router.go(.root) })
             let filter = MenuFilter.decode(filterData)
-            if monitor.snapshot.alerts.count > 1 || filter.isActive {
-                FilterBar(filter: MenuFilter.binding($filterData), environments: AlertFilter.environments(in: monitor.snapshot.alerts))
+            let alerts = monitor.snapshot.alerts
+            let sections = monitor.snapshot.sources.compactMap { source -> (source: SourceSnapshot, groups: [AlertGroup])? in
+                let groups = Grouping.filtered(source, by: filter)
+                return groups.isEmpty ? nil : (source, groups)
             }
-            if monitor.snapshot.alerts.isEmpty {
+            if alerts.count > 1 || filter.isActive {
+                FilterBar(filter: MenuFilter.binding($filterData), environments: AlertFilter.environments(in: alerts))
+            }
+            if alerts.isEmpty {
                 EmptyNote(text: status.offline > 0 ? "No alerts from reachable sources" : "No firing alerts")
-            } else if !monitor.snapshot.alerts.contains(where: filter.matches) {
+            } else if sections.isEmpty {
                 EmptyNote(text: "No alerts match the filter")
             } else {
                 AlertList {
-                    ForEach(monitor.snapshot.sources.filter { $0.alerts.contains(where: filter.matches) }) { source in
+                    ForEach(sections, id: \.source.id) { section in
+                        let source = section.source
                         let config = monitor.config.sources.first { $0.id == source.id }
                         let link = config.flatMap { URL(string: $0.linkURL) }.flatMap { $0.scheme == nil ? nil : $0 }
                         Text(source.name)
@@ -323,7 +355,7 @@ private struct AllAlertsPage: View {
                             .padding(.horizontal, 12)
                             .padding(.top, 8)
                             .padding(.bottom, 2)
-                        AlertRows(monitor: monitor, alerts: source.alerts.filter(filter.matches), sourceID: source.id, config: config, now: now,
+                        AlertRows(monitor: monitor, groups: section.groups, sourceID: source.id, config: config, now: now,
                                   dimmed: source.error != nil || source.isPaused, link: link, open: open, expanded: $expanded)
                     }
                 }
@@ -336,7 +368,7 @@ private struct AllAlertsPage: View {
 
 private struct BackHeader: View {
     let title: String
-    let subtitle: String
+    let subtitle: (Date) -> String
     let back: () -> Void
     var edit: (() -> Void)?
 
@@ -354,7 +386,10 @@ private struct BackHeader: View {
                 Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                    if !subtitle.isEmpty { Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                    LiveTime { date in
+                        let detail = subtitle(date)
+                        if !detail.isEmpty { Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -410,7 +445,15 @@ private struct AlertRow: View {
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(alert.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                        if !subtitle.isEmpty { Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                        if let activeAt = alert.activeAt, !snoozed {
+                            TimelineView(.periodic(from: activeAt, by: 60)) { context in
+                                let age = Format.duration(context.date.timeIntervalSince(activeAt))
+                                Text([alert.target, age, alert.owner].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        } else if !subtitle.isEmpty {
+                            Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 6)
                     if let flaps = alert.flapCount, !snoozed {
@@ -441,18 +484,18 @@ private struct AlertRow: View {
             if let snooze {
                 if snoozed, let unsnooze { Button("Unsnooze") { unsnooze() } }
                 Menu("Snooze") {
-                    ForEach(Snooze.presets(now: now), id: \.label) { preset in Button(preset.label) { snooze(.alert, preset.until) } }
+                    ForEach(Snooze.presets(), id: \.label) { preset in Button(preset.label) { snooze(.alert, liveDeadline(preset)) } }
                     if let custom { Divider(); Button("Custom…", action: custom) }
                 }
                 Menu("Snooze All \(alert.name)") {
-                    ForEach(Snooze.presets(now: now), id: \.label) { preset in Button(preset.label) { snooze(.name, preset.until) } }
+                    ForEach(Snooze.presets(), id: \.label) { preset in Button(preset.label) { snooze(.name, liveDeadline(preset)) } }
                 }
                 if let custom { Button(silence == nil ? "Snooze by Labels…" : "Snooze or Silence by Labels…", action: custom) }
                 Divider()
             }
             if let silence {
                 Menu("Silence Upstream") {
-                    ForEach(Snooze.presets(now: now), id: \.label) { preset in Button(preset.label) { silence(preset.until) } }
+                    ForEach(Snooze.presets(), id: \.label) { preset in Button(preset.label) { silence(liveDeadline(preset)) } }
                     if let custom { Divider(); Button("Custom…", action: custom) }
                 }
                 Divider()
@@ -551,7 +594,7 @@ private struct LinkChip: View {
 
 /// The menu's filter, kept in UserDefaults so it survives closing the menu.
 enum MenuFilter {
-    static func decode(_ data: Data) -> AlertFilter { (try? JSONDecoder().decode(AlertFilter.self, from: data)) ?? AlertFilter() }
+    static func decode(_ data: Data) -> AlertFilter { (try? Store.decoder.decode(AlertFilter.self, from: data)) ?? AlertFilter() }
 
     static func binding(_ data: Binding<Data>) -> Binding<AlertFilter> {
         Binding(get: { decode(data.wrappedValue) },
@@ -596,7 +639,7 @@ private struct FilterBar: View {
 /// Alert rows with same-name alerts folded into one expandable row. Each child keeps its own row.
 private struct AlertRows: View {
     let monitor: Monitor
-    let alerts: [Alert]
+    let groups: [AlertGroup]
     let sourceID: UUID
     let config: Source?
     let now: Date
@@ -606,7 +649,7 @@ private struct AlertRows: View {
     @Binding var expanded: Set<String>
 
     var body: some View {
-        ForEach(Grouping.group(alerts, scope: sourceID.uuidString)) { group in
+        ForEach(groups) { group in
             if group.alerts.count == 1 {
                 row(group.alerts[0])
             } else {
@@ -713,7 +756,14 @@ struct CheckRow: View {
                 .accessibilityHidden(true)
             }
             if let detail {
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                Group {
+                    if check.message == nil, check.observedAt != nil || check.resetsAt != nil {
+                        LiveTime { Text(self.detail(at: $0) ?? "") }
+                    } else {
+                        Text(detail)
+                    }
+                }
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
             }
         }
         .padding(.horizontal, 8)
@@ -725,7 +775,9 @@ struct CheckRow: View {
 
     /// "updated 3m ago · resets in 1 h 42 m", or the check's own note ("reset · no newer data").
     /// An unknown check shows its note too, so the hint is visible without hovering.
-    private var detail: String? {
+    private var detail: String? { detail(at: now) }
+
+    private func detail(at now: Date) -> String? {
         if let message = check.message, check.observedAt != nil || check.resetsAt != nil || check.state == .unknown { return message }
         let parts = [check.observedAt.map { "updated \(Format.ago($0, now: now))" },
                      check.resetsAt.map { Format.resets($0, now: now) }].compactMap { $0 }
@@ -768,8 +820,10 @@ private struct ResolvedRow: View {
             Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.success).frame(width: 8)
             Text(item.alert.name).font(.system(size: 12.5)).lineLimit(1)
             Spacer(minLength: 6)
-            Text([item.alert.target, Format.ago(item.resolvedAt, now: now)].compactMap { $0 }.joined(separator: " · "))
-                .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+            LiveTime { date in
+                Text([item.alert.target, Format.ago(item.resolvedAt, now: date)].compactMap { $0 }.joined(separator: " · "))
+            }
+            .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -887,7 +941,7 @@ private struct NotificationsRow: View {
                 menu.addItem(withTitle: "Pause Notifications", action: nil, keyEquivalent: "").isEnabled = false
             }
             for preset in Snooze.presets() {
-                menu.addItem(ActionItem(preset.label) { monitor.pauseNotifications(until: preset.until) })
+                menu.addItem(ActionItem(preset.label) { monitor.pauseNotifications(until: liveDeadline(preset)) })
             }
         }
         if !monitor.snapshot.firing().isEmpty {
@@ -895,7 +949,7 @@ private struct NotificationsRow: View {
             let snooze = NSMenuItem(title: "Snooze All Firing", action: nil, keyEquivalent: "")
             snooze.submenu = NSMenu()
             for preset in Snooze.presets() {
-                snooze.submenu?.addItem(ActionItem(preset.label) { monitor.snoozeAll(until: preset.until) })
+                snooze.submenu?.addItem(ActionItem(preset.label) { monitor.snoozeAll(until: liveDeadline(preset)) })
             }
             menu.addItem(snooze)
         }
@@ -956,4 +1010,8 @@ private struct Chevron: View {
     var body: some View {
         Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.tertiary)
     }
+}
+
+private func liveDeadline(_ preset: (label: String, until: Date)) -> Date {
+    Snooze.presets().first { $0.label == preset.label }?.until ?? preset.until
 }

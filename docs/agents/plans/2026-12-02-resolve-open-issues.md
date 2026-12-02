@@ -227,20 +227,23 @@ Dependencies: Phase 4
 #76 and #91 both touch `Status.swift`; #24 and #26 restructure `Monitor.apply`/`check` and go last, after the #21 seam. #77 is independent. #32 and #91 are the same date-handling family.
 
 **Tasks**:
-- [ ] #77 **Timers stall in menu/modal run-loop modes** - `Monitor.swift` `Monitor.schedule`, pause timer (~336), `AppDelegate.swift` clock timer (~92): create with `Timer(...)` and `RunLoop.main.add(timer, forMode: .common)` instead of `scheduledTimer`; keep tolerance. Extract one helper. Test: `Tests/VeltoTests/CoreTests.swift` - helper-level test: timer added in .common fires while RunLoop runs in .eventTracking mode (or document as manual-only).
-- [ ] #76 **Backward clock jump stalls checks** - `Model.swift` `Config.isDue`, `Status.swift` `Status.init` stale test, `Format.ago`: treat negative elapsed (lastChecked > now) as due in isDue; treat checkedAt > now as stale/clamped in Status; clamp ago to 0. Test: `Tests/VeltoTests/CoreTests.swift` - isDue(lastChecked: now+3600, now) is true; Status with checkedAt in the future is not frozen healthy.
-- [ ] #26 **Slowest source blocks whole refresh round** - `Monitor.swift` `Monitor.check`: apply each result as its task finishes (apply per-source inside the `for await` loop on the main actor) and track in-flight source ids instead of one global `isRefreshing`, so refreshDue skips only sources already running. Test: `Tests/VeltoTests/CoreTests.swift` - extract in-flight/due selection as pure function; with source A in flight, B due is selected, A is not.
-- [ ] #25 **Per-second TimelineView rebuilds everything** - `MenuView.swift` `MenuView.body`, All Alerts page (~295-320), `MenuFilter.decode` (~543), `MainWindow.swift` OverviewPage/SourceStatusLine: compute Status, alerts and decoded filter once per snapshot/filter change (cache or hoist outside TimelineView, pass `now` only to time-dependent text); use a shared decoder (Store.decoder style); avoid second 1 s timeline on embedded MenuView. Test: `Tests/VeltoTests/CoreTests.swift` - extracted grouping/filter helper returns same result as before for a fixed snapshot (behavior-preserving).
-- [ ] #24 **Snapshot churn, unconditional writes, regex recompiled** - `Monitor.swift` `Monitor.apply`/`save`: mutate a local Snapshot copy and assign `snapshot` once; skip `Store.save` when encoded bytes are unchanged; `Matchers.swift` `LabelMatcher.regex`: cache compiled NSRegularExpression (lock-guarded dictionary); `History.flapCount` call once per batch. Debounce config save in SourceEditor/Secrets.write. Test: `Tests/VeltoTests/SilenceTests.swift` - same regex matches repeatedly with identical results; `StoreTests.swift` - saving identical snapshot twice does not rewrite file (mtime unchanged).
-- [ ] #91 **Format.until wrong date on non-Gregorian calendar** - `Status.swift` `Format.until`: replace hard-coded month array with Gregorian conversion: use `Calendar(identifier: .gregorian)` with calendar.timeZone/locale for dateComponents([.day,.month]), and index months from that. Test: `Tests/VeltoTests/CoreTests.swift` - Persian calendar, date 2026-12-10 12:00 UTC, now 2026-11-30: expect "10 Dec 12:00" (not "19 Sep").
-- [ ] #32 **Parse.until clock time wrong on DST days** - `Control.swift` `Parse.until`: replace byAdding .minute from startOfDay with `calendar.date(bySettingHour:minute:second:0, of: now)`; if not > now use `calendar.nextDate(after: now, matching: DateComponents(hour:minute:), matchingPolicy: .nextTime)`. Test: `Tests/VeltoTests/ControlTests.swift` - Europe/Berlin, 2026-10-25 13:45 local, "14:30" expects 14:30 same day (not Monday); 2026-03-29 "14:30" expects 14:30 not 15:30.
-- [ ] Every task above lands with its named test in the same commit (Swift Testing, `Tests/VeltoTests`); the test fails before the change
-- [ ] Update `docs/USAGE.md` / README where behaviour changes
+- [x] #77 **Timers stall in menu/modal run-loop modes** - `Monitor.swift` `Monitor.schedule`, pause timer (~336), `AppDelegate.swift` clock timer (~92): create with `Timer(...)` and `RunLoop.main.add(timer, forMode: .common)` instead of `scheduledTimer`; keep tolerance. Extract one helper. Test: `Tests/VeltoTests/CoreTests.swift` - helper-level test: timer added in .common fires while RunLoop runs in .eventTracking mode (manual verification below).
+- [x] #76 **Backward clock jump stalls checks** - `Model.swift` `Config.isDue`, `Status.swift` `Status.init` stale test, `Format.ago`: treat negative elapsed (lastChecked > now) as due in isDue; treat checkedAt > now as stale/clamped in Status; clamp ago to 0. Test: `Tests/VeltoTests/CoreTests.swift` - isDue(lastChecked: now+3600, now) is true; Status with checkedAt in the future is not frozen healthy.
+- [x] #26 **Slowest source blocks whole refresh round** - `Monitor.swift` `Monitor.check`: apply each result as its task finishes (apply per-source inside the `for await` loop on the main actor) and track in-flight source ids instead of one global `isRefreshing`, so refreshDue skips only sources already running. Test: `Tests/VeltoTests/CoreTests.swift` - extract in-flight/due selection as pure function; with source A in flight, B due is selected, A is not.
+- [x] #25 **Per-second TimelineView rebuilds everything** - `MenuView.swift` `MenuView.body`, All Alerts page (~295-320), `MenuFilter.decode` (~543), `MainWindow.swift` OverviewPage/SourceStatusLine: compute Status, alerts and decoded filter once per snapshot/filter change (cache or hoist outside TimelineView, pass `now` only to time-dependent text); use a shared decoder (Store.decoder style); avoid second 1 s timeline on embedded MenuView. Test: `Tests/VeltoTests/CoreTests.swift` - extracted grouping/filter helper returns same result as before for a fixed snapshot (behavior-preserving).
+- [x] #24 **Snapshot churn, unconditional writes, regex recompiled** - `Monitor.swift` `Monitor.apply`/`save`: mutate a local Snapshot copy and assign `snapshot` once; skip `Store.save` when encoded bytes are unchanged; `Matchers.swift` `LabelMatcher.regex`: cache compiled NSRegularExpression (lock-guarded dictionary); `History.flapCount` call once per batch. Debounce config save in SourceEditor/Secrets.write. Test: `Tests/VeltoTests/SilenceTests.swift` - same regex matches repeatedly with identical results; `StoreTests.swift` - saving identical snapshot twice does not rewrite file (mtime unchanged).
+- [x] #91 **Format.until wrong date on non-Gregorian calendar** - `Status.swift` `Format.until`: replace hard-coded month array with Gregorian conversion: use `Calendar(identifier: .gregorian)` with calendar.timeZone/locale for dateComponents([.day,.month]), and index months from that. Test: `Tests/VeltoTests/CoreTests.swift` - Persian calendar, date 2026-12-10 12:00 UTC, now 2026-11-30: expect "10 Dec 12:00" (not "19 Sep").
+- [x] #32 **Parse.until clock time wrong on DST days** - `Control.swift` `Parse.until`: replace byAdding .minute from startOfDay with `calendar.date(bySettingHour:minute:second:0, of: now)`; if not > now use `calendar.nextDate(after: now, matching: DateComponents(hour:minute:), matchingPolicy: .nextTime)`. Test: `Tests/VeltoTests/ControlTests.swift` - Europe/Berlin, 2026-10-25 13:45 local, "14:30" expects 14:30 same day (not Monday); 2026-03-29 "14:30" expects 14:30 not 15:30.
+- [x] Every task above lands with its named test in the same commit (Swift Testing, `Tests/VeltoTests`); the test fails before the change
+- [x] Update `docs/USAGE.md` / README where behaviour changes
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
-- [ ] Each closed issue gets a comment naming the commit and the test
+- [x] `swift build` passes
+- [x] `swift test` passes
+- [ ] Each closed issue gets a comment naming the commit and the test — closed via Fixes trailers on push
+
+**Manual Verification**:
+- [ ] #77: Keep a native menu or modal confirmation open across a scheduled check. Confirm a source result arrives and an expiring notification pause clears while it is open.
 
 ### Phase 6: CI sources and PagerDuty
 
@@ -396,6 +399,8 @@ During implementation, document user feedback, problems, and decisions here.
 
 - Phase 4: The check-round reducer applies reminder and outage notification rules. Outages require two consecutive failures spanning the longer of 30 seconds and the source's check interval.
 - Phase 4: Alertmanager suppression keeps known alerts out of firing counts and preserves their lifecycle until they reappear or end. The Alerts page shows and exports breached checks with its filters. CLI alert export keeps its existing scope.
+
+- Phase 5: Checks update status and history as each source completes. New alert summaries and reminders still batch across the checks started together. Source edits save after 350 ms of inactivity and flush on navigation or quit.
 
 ## References
 

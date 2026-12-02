@@ -64,7 +64,7 @@ public struct Status: Equatable, Sendable {
         else if sources.isEmpty { health = (snapshot?.disabledSources ?? 0) > 0 ? .off : .unconfigured }
         else if !active.isEmpty, active.allSatisfy({ $0.lastAttempt == nil }) { health = .loading }
         // Stale before paused: if the app stopped, "paused" would be a claim nobody is checking.
-        else if let checkedAt, let snapshot, now.timeIntervalSince(checkedAt) > snapshot.staleAfter { health = .stale }
+        else if let checkedAt, let snapshot, checkedAt > now || now.timeIntervalSince(checkedAt) > snapshot.staleAfter { health = .stale }
         else if active.isEmpty { health = .paused }
         else if offline == active.count { health = .offline }
         else if offline > 0 { health = .partial }
@@ -264,7 +264,7 @@ public enum Format {
 
     /// Freshness: "just now", "12s ago", "3m ago", "2h ago".
     public static func ago(_ date: Date, now: Date = Date()) -> String {
-        let s = Int(now.timeIntervalSince(date))
+        let s = Int(min(max(0, now.timeIntervalSince(date)), Double(Int.max / 2)))
         if s < 5 { return "just now" }
         if s < 60 { return "\(s)s ago" }
         if s < 3600 { return "\(s / 60)m ago" }
@@ -288,8 +288,11 @@ public enum Format {
             return "\(days[(calendar.component(.weekday, from: date) - 1) % 7]) \(clock(date, calendar: calendar))"
         }
         let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        let parts = calendar.dateComponents([.day, .month], from: date)
-        return "\(parts.day ?? 1) \(months[((parts.month ?? 1) - 1) % 12]) \(clock(date, calendar: calendar))"
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        gregorian.locale = calendar.locale
+        let parts = gregorian.dateComponents([.day, .month], from: date)
+        return "\(parts.day ?? 1) \(months[(parts.month ?? 1) - 1]) \(clock(date, calendar: calendar))"
     }
 
     /// "resets in 1 h 42 m" when less than a day away, else "resets Thu 09:00".

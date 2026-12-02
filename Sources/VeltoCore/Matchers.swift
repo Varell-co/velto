@@ -3,6 +3,13 @@ import Foundation
 /// One Alertmanager-style label condition: `instance="db-02"`, `env!="dev"`, `namespace=~"staging.*"`.
 /// Used by local snoozes and upstream silences alike, so both mean the same thing.
 public struct LabelMatcher: Codable, Hashable, Sendable, Identifiable {
+    private static let regexes: NSCache<NSString, NSRegularExpression> = {
+        let cache = NSCache<NSString, NSRegularExpression>()
+        cache.countLimit = 256
+        return cache
+    }()
+    private static let regexLock = NSLock()
+
     public enum Op: String, Codable, CaseIterable, Sendable {
         case equal = "=", notEqual = "!=", regex = "=~", notRegex = "!~"
 
@@ -36,7 +43,13 @@ public struct LabelMatcher: Codable, Hashable, Sendable, Identifiable {
 
     /// Nil when the pattern doesn't compile, for the editor to say so.
     public static func regex(_ pattern: String) -> NSRegularExpression? {
-        try? NSRegularExpression(pattern: "^(?:" + pattern + ")$")
+        regexLock.lock()
+        defer { regexLock.unlock() }
+        let key = pattern as NSString
+        if let regex = regexes.object(forKey: key) { return regex }
+        guard let regex = try? NSRegularExpression(pattern: "^(?:" + pattern + ")$") else { return nil }
+        regexes.setObject(regex, forKey: key)
+        return regex
     }
 
     public var isValid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && (!op.isRegex || Self.regex(value) != nil) }

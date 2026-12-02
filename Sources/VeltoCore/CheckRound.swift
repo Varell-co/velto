@@ -55,7 +55,7 @@ public enum CheckRound {
     /// Applies `results` for the sources in `polled`, a round started at `pollStarted` under `generation`.
     /// A source whose connection changed while it was checked is skipped: its answer is for the old server.
     public static func apply(_ results: [UUID: Outcome], polled: [Source], started pollStarted: Date, generation: UUID,
-                             to state: inout State, now: Date) -> [Effect] {
+                             to state: inout State, now: Date, includeReminders: Bool = true) -> [Effect] {
         var started: [Item] = []
         var ended: [Item] = []
         var escalated: [Item] = []
@@ -111,7 +111,7 @@ public enum CheckRound {
         // Every rule here silences notifications only; the counts above already stand.
         let config = state.config
         func notifiable(_ item: Item) -> Bool { config.shouldNotify(item.alert, sourceID: item.source.id, now: now) }
-        let reminders = config.remindMinutes.map { minutes in
+        let reminders = (includeReminders ? config.remindMinutes : nil).map { minutes in
             Reminders.due(state.snapshot.sources, last: &state.lastReminded, interval: TimeInterval(minutes * 60), now: now)
         } ?? []
         let intervals = Dictionary(config.sources.map { ($0.id, config.interval(for: $0)) }, uniquingKeysWith: { first, _ in first })
@@ -144,10 +144,11 @@ public enum CheckRound {
         let events = started.map { HistoryEvent(.fired, $0.alert, in: $0.source, at: now) }
             + ended.map { HistoryEvent(.resolved, $0.alert, in: $0.source, at: now) }
         state.recentEvents = (state.recentEvents + events).filter { now.timeIntervalSince($0.at) < History.flapWindow }
+        let counts = History.flapCounts(events: state.recentEvents, now: now)
         for s in state.snapshot.sources.indices {
             let sourceID = state.snapshot.sources[s].id
             for a in state.snapshot.sources[s].alerts.indices {
-                let count = History.flapCount(sourceID: sourceID, alertID: state.snapshot.sources[s].alerts[a].id, events: state.recentEvents, now: now)
+                let count = counts[sourceID]?[state.snapshot.sources[s].alerts[a].id] ?? 0
                 state.snapshot.sources[s].alerts[a].flapCount = count >= History.flapThreshold ? count : nil
             }
         }
