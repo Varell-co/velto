@@ -1,3 +1,33 @@
+# Velto v0.7.0
+
+## New
+
+- Agent sessions in the menu (opt-in): see which coding-agent sessions are waiting, working, done or stuck, grouped by terminal; a click brings the right terminal forward, and in Ghostty the exact tab
+- Menu blocks: show, hide and reorder the menu's blocks in Settings → Menu or with `velto settings set menu-blocks`
+- Command sources: count anything a script prints (a number, a JSON list of items, or a paged count)
+- Only check when a command succeeds: a third availability condition next to VPN and host lookup
+- Per-source menu bar counting: leave a source out of the count, or count only its warning and critical alerts
+- Open alert expressions in Grafana Explore, including relative links from Mimir
+- LiteLLM key budget source with warning and critical limits
+- Notifications when pinned checks, probes and limits breach and recover
+- Source groups, and a paused severity for items on hold
+- Grafana organization and Alertmanager data source selection
+- Complete Pulse import, with a note for every setting that can't be carried over
+- Remove all local data from Settings
+
+## Fixed
+
+- Switching Space with the menu open no longer pulls you back to the previous Space
+- Alert, notification and reminder lifecycles stay aligned; snoozes, silences and resolved alerts behave consistently
+- Monitoring integrations follow their upstream data more closely (Prometheus, Alertmanager, Grafana, PagerDuty, Statuspage, CI and more)
+- HTTP, ping, SSH and TLS probes are more reliable
+- Imports keep distinct sources that share a URL
+- Clearer CLI and source editor feedback; `--warn`/`--crit` reject values that aren't finite numbers
+- Security: a private control channel and sanitised server output
+- Crash, data-loss and responsiveness fixes
+
+---
+
 # Velto v0.6.0
 
 ## New
