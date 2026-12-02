@@ -1,7 +1,7 @@
 import Foundation
 
 protocol SilenceIntegration: Integration {
-    func alertmanagerBase(for source: Source) -> String
+    func alertmanagerBase(for source: Source) -> String?
 }
 
 extension SourceKind {
@@ -25,15 +25,25 @@ struct AlertmanagerAPI: SilenceIntegration {
     var urlPrompt: String { kind == .grafana ? "https://grafana.example.com" : "https://alertmanager.example.com" }
     var usesTenant: Bool { kind == .alertmanager }
 
-    func alertmanagerBase(for source: Source) -> String {
-        (source.baseURL ?? "") + (kind == .grafana ? "/api/alertmanager/grafana" : "")
+    private static let datasourceUIDCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+    static func validDatasourceUID(_ uid: String) -> Bool {
+        uid.unicodeScalars.allSatisfy(datasourceUIDCharacters.contains)
+    }
+
+    func alertmanagerBase(for source: Source) -> String? {
+        guard let base = source.baseURL else { return nil }
+        guard kind == .grafana else { return base }
+        guard Self.validDatasourceUID(source.datasourceUID) else { return nil }
+        let uid = source.datasourceUID.isEmpty ? "grafana" : source.datasourceUID
+        return base + "/api/alertmanager/" + uid
     }
 
     func endpoint(for source: Source) -> URL? {
-        guard source.baseURL != nil else { return nil }
+        guard let base = alertmanagerBase(for: source) else { return nil }
         let path = kind == .grafana ? "/api/v2/alerts" : "/api/v2/alerts/groups"
         let muted = kind == .grafana ? "" : "&muted=true"
-        return URL(string: alertmanagerBase(for: source) + path + "?active=true&silenced=true&inhibited=true" + muted)
+        return URL(string: base + path + "?active=true&silenced=true&inhibited=true" + muted)
     }
 
     func normalize(_ url: String) -> String {

@@ -3,6 +3,64 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct IntegrationTests {
+    @Test("Grafana alert and silence requests use the selected data source and org (#35)") func grafanaAlertmanagerRequests() throws {
+        let builtIn = Source(kind: .grafana, url: "https://g.example.com/grafana")
+        #expect(builtIn.alertsURL()?.path == "/grafana/api/alertmanager/grafana/api/v2/alerts")
+        #expect(builtIn.request(credentials: Credentials())?.value(forHTTPHeaderField: "X-Grafana-Org-Id") == nil)
+
+        let grafana = Source(kind: .grafana, url: builtIn.url, orgID: " 2 ", datasourceUID: "AM-prod_1")
+        let request = try #require(grafana.request(credentials: Credentials()))
+        #expect(request.url?.path == "/grafana/api/alertmanager/AM-prod_1/api/v2/alerts")
+        #expect(request.value(forHTTPHeaderField: "X-Grafana-Org-Id") == "2")
+        #expect(request.value(forHTTPHeaderField: "X-Scope-OrgID") == nil)
+
+        let alert = Alert(id: "a", name: "Down", severity: .critical, labels: ["alertname": "Down"])
+        let silence = try #require(SilenceRequest.make(source: grafana, alert: alert, until: now + 60, now: now, user: "Test"))
+        #expect(silence.url?.path == "/grafana/api/alertmanager/AM-prod_1/api/v2/silences")
+        #expect(silence.value(forHTTPHeaderField: "X-Grafana-Org-Id") == "2")
+        let undo = SilenceRequest.expire(source: grafana, id: "s")
+        #expect(undo?.url?.path == "/grafana/api/alertmanager/AM-prod_1/api/v2/silence/s")
+        #expect(undo?.value(forHTTPHeaderField: "X-Grafana-Org-Id") == "2")
+
+        let alertmanager = Source(kind: .alertmanager, url: "https://am.example.com", orgID: "tenant", datasourceUID: "ignored")
+        #expect(alertmanager.alertmanagerBase == "https://am.example.com")
+        let direct = try #require(alertmanager.request(credentials: Credentials()))
+        #expect(direct.value(forHTTPHeaderField: "X-Scope-OrgID") == "tenant")
+        #expect(direct.value(forHTTPHeaderField: "X-Grafana-Org-Id") == nil)
+    }
+
+    @Test("Grafana settings decode from old configs and validate before making requests (#35)") func grafanaSourceSettings() throws {
+        let old = Data(#"{"sources":[{"kind":"grafana","url":"https://g.example.com"}]}"#.utf8)
+        let config = try Store.decoder.decode(Config.self, from: old)
+        let builtIn = try #require(config.sources.first)
+        #expect(builtIn.datasourceUID.isEmpty && builtIn.isComplete)
+        var grafana = builtIn
+        grafana.orgID = "2"
+        grafana.datasourceUID = "am-prod"
+        let saved = try builtIn.applying(edit: builtIn, grafana).validated()
+        #expect(saved == grafana && Source.connectionChanged(builtIn, saved))
+        #expect(try Store.decoder.decode(Source.self, from: Store.encoder.encode(saved)) == saved)
+
+        for invalid in ["am/prod", "am%2Fprod", ".", "am prod", "ä"] {
+            grafana.datasourceUID = invalid
+            #expect(!grafana.isComplete)
+            #expect(grafana.alertsURL() == nil && grafana.alertmanagerBase == nil)
+            #expect(throws: SourceError.self) { try grafana.validated() }
+        }
+
+        var other = saved
+        other.kind = .alertmanager
+        #expect(other.normalized().datasourceUID.isEmpty && other.normalized().orgID == "2")
+    }
+
+    @Test("Backups keep distinct Grafana data sources at the same URL (#35)") func grafanaBackup() throws {
+        let first = Source(kind: .grafana, url: "https://g.example.com", datasourceUID: "primary")
+        let second = Source(kind: .grafana, url: first.url, datasourceUID: "secondary")
+        let duplicate = Source(kind: .grafana, url: first.url, datasourceUID: first.datasourceUID)
+        let backup = try Store.encoder.encode(Config(sources: [second, duplicate]))
+        #expect(try Backup.sources(from: backup, existing: [first]) == [second])
+    }
+
     @Test("Alerting sources accept pasted UI links (#79, #80)") func pastedAlertingURLs() {
         #expect(SourceKind.alertmanager.integration.normalize("https://am.example.com/#/alerts?silenced=false") == "https://am.example.com")
         #expect(SourceKind.grafana.integration.normalize("https://g.example.com/grafana/alerting/list?view=state") == "https://g.example.com/grafana")

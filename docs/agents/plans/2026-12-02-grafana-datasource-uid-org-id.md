@@ -66,17 +66,17 @@ None. Errors reuse `FetchError.http(404)`: "404 Not found · check the URL and s
 Dependencies: None
 
 **Tasks**:
-- [ ] Add `datasourceUID: String` to `Source` (init, decode with default, encode) in Model.swift
-- [ ] Build the base path from the UID in `AlertmanagerAPI.alertmanagerBase`; reject invalid UID characters in `isComplete`
-- [ ] Send `X-Grafana-Org-Id` for `.grafana` in `Source.authorize`
-- [ ] Editor: Organization ID and Data source UID rows for Grafana, plus footer "Grafana-managed alerts only. Set a data source UID to read an Alertmanager data source."
-- [ ] CLI: `--datasource-uid`, rows in `source show`, help text
-- [ ] Update `docs/USAGE.md` line 17 and the Grafana section
-- [ ] Tests in `Tests/VeltoTests/IntegrationTests.swift`: default path, UID path, silence base, header per kind, old config decodes, invalid UID
+- [x] Add `datasourceUID: String` to `Source` (init, decode with default, encode) in Model.swift
+- [x] Build the base path from the UID in `AlertmanagerAPI.alertmanagerBase`; reject invalid UID characters in `isComplete`
+- [x] Send `X-Grafana-Org-Id` for `.grafana` in `Source.authorize`
+- [x] Editor: Organization ID and Data source UID rows for Grafana, plus footer "Grafana-managed alerts only. Set a data source UID to read an Alertmanager data source."
+- [x] CLI: `--datasource-uid`, rows in `source show`, help text
+- [x] Update `docs/USAGE.md` line 17 and the Grafana section
+- [x] Tests in `Tests/VeltoTests/IntegrationTests.swift`: default path, UID path, silence base, header per kind, old config decodes, invalid UID
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
+- [x] `swift build` passes
+- [x] `swift test` passes
 
 **Manual Verification**:
 - [ ] Against a real Grafana: a UID of an Alertmanager data source returns its alerts and Test Connection succeeds
@@ -85,6 +85,9 @@ Dependencies: None
 ## Implementation Notes
 
 During implementation, document user feedback, problems, and decisions here.
+
+- Backups distinguish Alertmanager data source UIDs on the same Grafana URL and organization.
+- Automated checks cover request construction and configuration. The two live Grafana checks remain open.
 
 ## References
 

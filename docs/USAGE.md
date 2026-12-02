@@ -16,7 +16,7 @@ To import later, use **Settings → Pulse → Import**. The import carries over 
 |---|---|
 | Prometheus | `/api/v1/alerts` |
 | Grafana Mimir | `/prometheus/api/v1/alerts` (tenant sent as `X-Scope-OrgID`) |
-| Grafana Alerting | `/api/alertmanager/grafana/api/v2/alerts` |
+| Grafana Alerting | `/api/alertmanager/grafana/api/v2/alerts` by default, or `/api/alertmanager/<uid>/api/v2/alerts` with a data source UID |
 | Alertmanager | `/api/v2/alerts/groups` for firing alerts, respecting route mute intervals (e.g. `https://alertmanager.example.com`) |
 | Grafana Loki | `/prometheus/api/v1/alerts` for firing ruler alerts, plus a **Ready** check from `/ready` (tenant sent as `X-Scope-OrgID`; username and password or bearer token). A gateway that hides `/ready` leaves the check unknown, not critical |
 | Mimir Alertmanager | type Alertmanager with `https://mimir.example.com/alertmanager`; tenant sent as `X-Scope-OrgID` |
@@ -31,6 +31,8 @@ To import later, use **Settings → Pulse → Import**. The import carries over 
 A grouped outage keeps the same alert as the number of affected components changes.
 
 **Also works:** vmalert or Thanos Ruler (type Prometheus).
+
+**Grafana Alerting.** The default endpoint reads Grafana-managed alerts only. Set **Data source UID** to read an Alertmanager data source through Grafana. To read rule state directly from a ruler, add a Prometheus, Mimir or Loki source. If your login belongs to several Grafana organizations, set **Organization ID** to select one. Velto sends it as `X-Grafana-Org-Id` for alerts and silences.
 
 **Silence upstream:** for Alertmanager and Grafana Alerting sources, right-click an alert → Silence Upstream (1 hour, 4 hours, until 09:00 tomorrow). The silence matches the alert's exact label set, is created by your macOS user name with the comment "Silenced from Velto", and can be undone for 10 seconds. Prometheus and Mimir rulers don't know which Alertmanager routes their alerts, so the action isn't offered there; use a local snooze instead.
 
@@ -310,6 +312,7 @@ velto sources                                 # id, kind and state: off, not che
 velto source kinds                            # what you can add
 velto source add prometheus --name Prod --url https://prom.example.com --requires vpn
 velto source add mimir --url https://mimir.example.com --org team-a --auth bearer --secret-stdin < token.txt
+velto source add grafana --url https://grafana.example.com --org 2 --datasource-uid am-prod
 velto source add githubactions --token-command 'gh auth token --hostname github.com' --repo owner/repo --repo owner/other@release
 velto source add probes --name Edge --probe http:https://example.com/health --probe tls:example.com
 velto source add command --name Tickets --command '~/bin/tickets.sh'

@@ -33,6 +33,8 @@ See how many alerts are firing across your sources, from Prometheus, Grafana, Lo
 
 **Control what interrupts you.** Snooze an alert locally or silence it upstream on Alertmanager and Grafana Alerting. Quiet hours pause notifications while counts stay current. Leave a noisy source out of the menu bar count, or count only its critical alerts.
 
+Grafana Alerting sources can select an organization and an Alertmanager data source.
+
 **Route alerts to your workflows.** Match firing and resolved alerts, preview the payload, and send CloudEvents to an HTTPS webhook. Start in Dry Run and choose manual approval or automatic delivery when ready. [Routing setup](docs/USAGE.md#route-alerts-to-webhooks)
 
 ![Velto’s Settings window showing the check interval, menu bar options and notification preferences](Branding/README/screen-settings.png)

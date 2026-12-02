@@ -353,7 +353,12 @@ func sourceShow() {
     var rows: [(String, String)] = [("id", source.id.uuidString.lowercased()), ("kind", "\(source.kind.rawValue) · \(source.kind.label)"),
                                     ("status", sourceLine(source, config))]
     if source.kind.integration.needsURL { rows.append(("url", source.url)) }
-    if !source.orgID.isEmpty { rows.append(("tenant", source.orgID)) }
+    if source.kind == .grafana {
+        rows.append(("org ID", source.orgID.isEmpty ? "default" : source.orgID))
+        rows.append(("source UID", source.datasourceUID.isEmpty ? "grafana (built-in)" : source.datasourceUID))
+    } else if !source.orgID.isEmpty {
+        rows.append(("tenant", source.orgID))
+    }
     if !source.kind.integration.authMethods.isEmpty {
         rows.append(("auth", source.auth.label + (source.auth == .command ? " · \(source.tokenCommand)" : "")
                      + (source.auth == .basic ? " · \(source.username)" : "")))
@@ -417,6 +422,7 @@ func applySourceOptions(_ source: inout Source) {
     if let name = option("--name") { source.name = name }
     if let url = option("--url") { source.url = integration.normalize(url) }
     if let org = option("--org") { source.orgID = org }
+    if let uid = option("--datasource-uid") { source.datasourceUID = uid }
     let auth = option("--auth")
     if let user = option("--username") { source.username = user; source.auth = .basic }
     if let command = option("--token-command") { source.tokenCommand = command; source.auth = .command }
@@ -678,7 +684,9 @@ Usage:
 SOURCE is a name or the start of an id from velto sources.
 
 Options:
-  --name NAME  --url URL  --org TENANT  --link URL
+  --name NAME  --url URL  --link URL
+  --org ID                               tenant or Grafana organization ID
+  --datasource-uid UID                    Grafana Alertmanager data source, empty uses the built-in one
   --auth none|bearer|command|basic|api-key  --username USER  --token-command CMD
   --secret-stdin                         also store a secret read from stdin
   --skip-tls on|off  --requires vpn|HOST|command:CMD|none  --interval default|15s|5m|1h  --notify all|critical|off

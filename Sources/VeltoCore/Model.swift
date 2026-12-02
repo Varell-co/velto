@@ -28,8 +28,10 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var name: String
     public var kind: SourceKind
     public var url: String
-    /// Mimir or Loki tenant, sent as X-Scope-OrgID.
+    /// Tenant for Mimir, Alertmanager and Loki, or organization ID for Grafana Alerting.
     public var orgID: String
+    /// Alertmanager data source UID in Grafana. Empty selects Grafana's built-in Alertmanager.
+    public var datasourceUID: String
     public var auth: AuthMethod
     public var username: String
     /// Shell command whose output is the bearer token, e.g. `az account get-access-token ...`.
@@ -73,7 +75,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var generatorBaseURL: String
 
     public init(id: UUID = UUID(), name: String = "", kind: SourceKind = .prometheus, url: String = "",
-                orgID: String = "", auth: AuthMethod = .none, username: String = "", tokenCommand: String = "",
+                orgID: String = "", datasourceUID: String = "", auth: AuthMethod = .none, username: String = "", tokenCommand: String = "",
                 skipTLSVerify: Bool = false, linkURL: String = "", requires: NetworkCondition? = nil,
                 queries: [PinnedQuery] = [], watchTargets: Bool = false, probes: [Probe] = [],
                 thisMac: ThisMacSettings = ThisMacSettings(), dockerContext: String = "",
@@ -82,6 +84,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
                 countInMenuBar: Bool = true, menuBarMinSeverity: Severity? = nil,
                 exploreURL: String = "", exploreDatasource: String = "", generatorBaseURL: String = "") {
         self.id = id; self.name = name; self.kind = kind; self.url = url; self.orgID = orgID; self.auth = auth
+        self.datasourceUID = datasourceUID
         self.username = username; self.tokenCommand = tokenCommand; self.skipTLSVerify = skipTLSVerify; self.linkURL = linkURL
         self.requires = requires
         self.queries = queries
@@ -112,6 +115,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         kind = try c.decodeIfPresent(SourceKind.self, forKey: .kind) ?? d.kind
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? d.url
         orgID = try c.decodeIfPresent(String.self, forKey: .orgID) ?? d.orgID
+        datasourceUID = try c.decodeIfPresent(String.self, forKey: .datasourceUID) ?? d.datasourceUID
         auth = c.lenient(AuthMethod.self, forKey: .auth) ?? d.auth
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? d.username
         tokenCommand = try c.decodeIfPresent(String.self, forKey: .tokenCommand) ?? d.tokenCommand

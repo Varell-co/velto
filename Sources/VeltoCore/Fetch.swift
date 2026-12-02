@@ -82,8 +82,11 @@ extension Source {
             let pair = Data("\(user):\(credentials.password ?? "")".utf8).base64EncodedString()
             request.setValue("Basic \(pair)", forHTTPHeaderField: "Authorization")
         }
-        let tenant = orgID.trimmingCharacters(in: .whitespaces)
-        if kind.usesTenant, !tenant.isEmpty { request.setValue(tenant, forHTTPHeaderField: "X-Scope-OrgID") }
+        let org = orgID.trimmingCharacters(in: .whitespaces)
+        if !org.isEmpty {
+            if kind == .grafana { request.setValue(org, forHTTPHeaderField: "X-Grafana-Org-Id") }
+            else if kind.usesTenant { request.setValue(org, forHTTPHeaderField: "X-Scope-OrgID") }
+        }
     }
 }
 

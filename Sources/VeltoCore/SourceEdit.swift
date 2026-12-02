@@ -19,6 +19,7 @@ extension Source {
             if old[keyPath: field] != new[keyPath: field] { merged[keyPath: field] = new[keyPath: field] }
         }
         take(\.name); take(\.kind); take(\.url); take(\.orgID); take(\.auth); take(\.username); take(\.tokenCommand)
+        take(\.datasourceUID)
         take(\.skipTLSVerify); take(\.linkURL); take(\.requires); take(\.queries); take(\.watchTargets); take(\.probes)
         take(\.thisMac); take(\.dockerContext); take(\.repos); take(\.enabled); take(\.notify); take(\.planLimit)
         take(\.refreshSeconds); take(\.command); take(\.countInMenuBar); take(\.menuBarMinSeverity)
@@ -72,7 +73,8 @@ extension Source {
         } else {
             s.url = ""
         }
-        if !kind.usesTenant { s.orgID = "" }
+        if !kind.usesTenant && kind != .grafana { s.orgID = "" }
+        if kind != .grafana { s.datasourceUID = "" }
         s.auth = Self.supportedAuth(s.auth, for: kind)
         if !kind.supportsPinnedQueries { s.queries = [] }
         if !kind.supportsScrapeTargets { s.watchTargets = false }
@@ -95,6 +97,9 @@ extension Source {
             throw SourceError("\(kind.label) supports " + methods.map(\.label).joined(separator: ", ").lowercased())
         }
         if let seconds = refreshSeconds, seconds < 5 { throw SourceError("the interval must be at least 5 seconds") }
+        if kind == .grafana, !AlertmanagerAPI.validDatasourceUID(datasourceUID) {
+            throw SourceError("the data source UID may contain only letters, digits, hyphens and underscores")
+        }
         if kind.needsURL {
             let url = normalized().url
             if !url.isEmpty, URL(string: url)?.host?.isEmpty != false { throw SourceError("\"\(self.url)\" isn't a URL") }

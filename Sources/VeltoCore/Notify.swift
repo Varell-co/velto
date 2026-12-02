@@ -199,7 +199,7 @@ public enum Backup {
             || source.requires?.command?.isEmpty == false
     }
 
-    /// Sources from a backup that aren't configured yet, matched by id and by kind plus URL. Accepts a
+    /// Sources from a backup that aren't configured yet, matched by id or endpoint settings. Accepts a
     /// backup file or a whole config.json. Sources that `needsReview` come back disabled.
     public static func sources(from data: Data, existing: [Source]) throws -> [Source] {
         var decoded: [Source]
@@ -207,10 +207,14 @@ public enum Backup {
         else { decoded = try Store.decoder.decode(Config.self, from: data).sources }
         // Same rules as a source saved from the CLI, so a hand-edited backup can't bring in foreign settings.
         decoded = decoded.map { $0.normalized() }
+        func endpointKey(_ source: Source) -> [String] {
+            let uid = source.kind == .grafana && source.datasourceUID.isEmpty ? "grafana" : source.datasourceUID
+            return [source.kind.rawValue, source.url, source.orgID, uid]
+        }
         var ids = Set(existing.map(\.id))
-        var endpoints = Set(existing.filter { !$0.url.isEmpty }.map { "\($0.kind.rawValue) \($0.url) \($0.orgID)" })
+        var endpoints = Set(existing.filter { !$0.url.isEmpty }.map(endpointKey))
         return decoded.filter { source in
-            let endpoint = "\(source.kind.rawValue) \(source.url) \(source.orgID)"
+            let endpoint = endpointKey(source)
             guard !ids.contains(source.id), source.url.isEmpty || !endpoints.contains(endpoint) else { return false }
             ids.insert(source.id)
             if !source.url.isEmpty { endpoints.insert(endpoint) }

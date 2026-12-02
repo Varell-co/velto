@@ -88,6 +88,14 @@ struct SourceEditor: View {
                         TextField("", text: $source.orgID, prompt: Text("Optional")).glassField().frame(width: 360)
                     }
                 }
+                if source.kind == .grafana {
+                    GlassRow(label: "Organization ID", detail: "Sent as X-Grafana-Org-Id") {
+                        TextField("", text: $source.orgID, prompt: Text("Optional")).glassField().frame(width: 360)
+                    }
+                    GlassRow(label: "Data source UID", detail: "Letters, digits, hyphens and underscores") {
+                        TextField("", text: $source.datasourceUID, prompt: Text("Optional")).glassField().frame(width: 360)
+                    }
+                }
             }
 
             if source.kind == .probes {
@@ -418,6 +426,9 @@ struct SourceEditor: View {
     }
 
     private var urlHelp: String? {
+        if source.kind == .grafana {
+            return "Grafana-managed alerts only. Set a data source UID to read an Alertmanager data source."
+        }
         guard source.kind.needsURL else { return nil }
         guard let url = source.alertsURL() else {
             return source.kind == .alertmanager
