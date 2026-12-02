@@ -111,10 +111,18 @@ public enum AlertParser {
 
     /// Alertmanager v2 `/api/v2/alerts`: standalone, Mimir's, and Grafana's built-in one, which answers in the same shape.
     public static func alertmanagerV2(_ data: Data) throws -> [Alert] {
+        try alertmanagerResult(data).alerts
+    }
+
+    static func alertmanagerResult(_ data: Data) throws -> SourceResult {
         guard let response = try? JSONDecoder().decode([GrafanaAlert].self, from: data) else { throw FetchError.unexpectedResponse }
-        return response.filter { ($0.status?.state ?? "active") == "active" }.map {
-            alert(labels: $0.labels, annotations: $0.annotations ?? [:], activeAt: $0.startsAt, fingerprint: $0.fingerprint, url: $0.generatorURL)
-        }.sorted(by: order)
+        func parse(_ raw: GrafanaAlert) -> Alert {
+            alert(labels: raw.labels, annotations: raw.annotations ?? [:], activeAt: raw.startsAt,
+                  fingerprint: raw.fingerprint, url: raw.generatorURL)
+        }
+        let alerts = response.filter { ($0.status?.state ?? "active") == "active" }.map(parse).sorted(by: order)
+        let suppressed = response.lazy.filter { $0.status?.state == "suppressed" }.prefix(SnapshotMerge.alertLimit).map(parse)
+        return SourceResult(alerts: alerts, suppressedAlerts: Array(suppressed))
     }
 
     /// Worst first, then longest-firing first: the thing that needs attention sits on top.

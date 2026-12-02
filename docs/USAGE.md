@@ -171,22 +171,22 @@ Right-click an alert to snooze it, or every alert with its name in that source, 
 
 Quiet hours (Settings) pause notifications during a time window, optionally letting critical alerts through. Counts and status lines are unaffected.
 
-**Snooze or silence by labels:** right-click an alert → **Snooze by Labels…** (or **Custom…** at the end of any Snooze or Silence Upstream menu). The editor starts with the alert's labels, so it matches exactly that alert. Uncheck labels to widen it, add conditions, or change the operator: `=`, `!=`, `=~` and `!~` (regex matches the whole value, as in Alertmanager; a missing label counts as empty). "Matches now" lists the firing alerts it would catch. Durations go from 15 minutes to 1 week, or a custom date and time. A local snooze can also last **Until Resolved**: it ends once no alert of that source matches it any more. For Alertmanager and Grafana sources, switch to **Silence in Alertmanager** to create the silence upstream with the same matchers and your own comment.
+**Snooze or silence by labels:** right-click an alert → **Snooze by Labels…** (or **Custom…** at the end of any Snooze or Silence Upstream menu). The editor starts with the alert's labels, so it matches exactly that alert. Uncheck labels to widen it, add conditions, or change the operator: `=`, `!=`, `=~` and `!~` (regex matches the whole value, as in Alertmanager; a missing label counts as empty). "Matches now" lists the firing alerts it would catch. Durations go from 15 minutes to 1 week, or a custom date and time. A local snooze can also last **Until Resolved**: it requires a match when you save it and ends once no alert from that source matches. For Alertmanager and Grafana sources, switch to **Silence in Alertmanager** to create the silence upstream with the same matchers and your own comment.
 
-**Snooze everything at once:** the bell in the menu, the Alerts page's **Snooze All** and right-clicking a source in the menu snooze every firing alert for the same three durations. Settings → **Snoozed** lists active snoozes with Unsnooze buttons.
+**Snooze everything at once:** the bell in the menu, the Alerts page's **Snooze All** and right-clicking a source in the menu snooze every firing alert for the same three durations. Breached checks stay visible and cannot be snoozed. Settings → **Snoozed** lists active snoozes with Unsnooze buttons.
 
 ## Notifications
 
-Velto notifies when an alert starts firing. Settings → Notifications tunes what reaches you; none of it changes counts, the menu or status lines.
+Velto notifies when an alert starts firing. If its severity rises while it is firing, Velto replaces the original notification and uses the new severity to decide whether to play a sound. Settings → Notifications controls which notices reach you.
 
 - **Only for:** all alerts, warning and critical, or critical only. Alerts without a severity always notify.
 - **Per source:** each source's editor has **Notify for**: all alerts, critical only, or off.
 - **Sound:** for critical alerts (default), every notification, or never.
-- **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. Reminder timing survives a restart; a reminder that came due while Velto was closed arrives on the first check.
-- **Resolved:** optional "Resolved" notices say how long the alert fired. A resolved alert's firing notification is removed from Notification Center either way.
-- **Unreachable sources:** optional notice after two failed checks in a row, and another when the source is back.
+- **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. The first reminder waits a full interval after Velto sees the alert. Reminder timing survives a restart, paused sources, and outages. A due reminder waits until the source is reachable and notification rules allow it.
+- **Resolved:** optional "Resolved" notices say how long the alert fired. Velto withdraws the firing notification when an alert resolves or Alertmanager suppresses it. Silencing an alert upstream and lifting that silence leave its alert history intact.
+- **Unreachable sources:** optional notice after at least two consecutive failed checks spanning at least 30 seconds or the source’s check interval, whichever is longer. Recovery withdraws the outage notice and sends a new notice if the outage was announced and notifications are allowed.
 - **Pause notifications:** a one-off break for 1 hour, 4 hours or until 09:00 tomorrow, from the bell in the menu, the window header or the right-click menu. The menu shows `Notifications paused until 14:00 · Resume`.
-- **Actions:** alert notifications offer Snooze 1 Hour, Snooze 4 Hours and Snooze Until Tomorrow, plus **Open in Browser** when the alert has a link or runbook. A summary of more than three alerts offers Snooze All 1 Hour and Pause Notifications 1 Hour.
+- **Actions:** alert notifications offer Snooze 1 Hour, Snooze 4 Hours and Snooze Until Tomorrow, plus **Open in Browser** when the alert has a link or runbook. A summary of more than three alerts offers Snooze All 1 Hour for the alerts in that notification and Pause Notifications 1 Hour for all notifications.
 - **Send Test Notification** checks that macOS lets Velto through. If notifications are blocked, Settings says so with a link to System Settings.
 
 ## Route alerts to webhooks
@@ -213,7 +213,7 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 
 ## Managing sources
 
-- **Turn a source off** with its switch on the Sources page or in its editor. It keeps its settings, token and snoozes and simply stops being checked. Removing a source asks first, and offers turning it off instead.
+- **Turn a source off** with its switch on the Sources page or in its editor. It keeps its settings, token and snoozes. Turning off or removing a source withdraws its alert notifications and closes its alerts in history. Removing a source asks first, and offers turning it off instead.
 - **Menu bar count:** each source's editor has **Menu bar** settings. **Count in menu bar** off leaves the source out of the menu bar count, `velto status` and the xbar, Starship and Waybar lines; **Count only** counts just its warning and critical (or critical) alerts and breached checks. Alerts without a severity, and a command source's unlisted items, always count. The menu and `velto sources` still list and count everything per source. From the terminal: `velto source edit Tickets --count-in-menu-bar off` or `--min-severity critical`.
 - **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** always checks every source.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
@@ -232,7 +232,7 @@ The History tab shows the last 24 hours or 7 days, with a per-day count of fires
 
 ## Export
 
-**Export…** on the Alerts page saves what the tab shows as CSV or JSON: on History, the events in the selected range that match the search; on Firing, the alerts matching the search and filters. Snoozed alerts and paused sources are left out, as in the badge. The file is named `velto-history-2026-11-30.csv` or `velto-alerts-2026-11-30.csv`, and the button is off when the list is empty.
+**Export…** on the Alerts page saves what the tab shows as CSV or JSON: on History, the events in the selected range that match the search; on Firing, the alerts and breached checks matching the search and filters. Snoozed alerts and paused sources are left out, as in the badge. The file is named `velto-history-2026-11-30.csv` or `velto-alerts-2026-11-30.csv`, and the button is off when the list is empty.
 
 From the terminal:
 
@@ -295,7 +295,7 @@ velto unsilence <silence-id> --source Prod
 velto pause --for 1h                          # pause notifications · velto resume
 ```
 
-`--for` takes `30m`, `4h`, `2d`, `1w`, `tomorrow` or a time like `14:30` (the next one); the default is 1 hour. `resolved` makes a snooze last until no matching alert fires. An alert name snoozes every alert with that name in its source, like the menu's "every alert with this name"; when the name fires in more than one source, add `--source`. Silencing several alerts that share a name needs `--target` for one or `--name` for all.
+`--for` takes `30m`, `4h`, `2d`, `1w`, `tomorrow` or a time like `14:30` (the next one); the default is 1 hour. `resolved` requires a matching alert and lasts until none matches. Use one selector form at a time. An alert name snoozes every alert with that name in its source, like the menu's "every alert with this name"; when the name fires in more than one source, add `--source`. Silencing several alerts that share a name needs `--target` for one or `--name` for all.
 
 Sources:
 

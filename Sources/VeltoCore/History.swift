@@ -36,6 +36,13 @@ public enum History {
         return encoder
     }()
 
+    public static func closingEvents(for sources: [SourceSnapshot], at now: Date) -> [HistoryEvent] {
+        sources.flatMap { source in
+            let alerts = source.alerts + source.suppressedAlerts.filter { $0.firstSeen != nil }
+            return alerts.map { HistoryEvent(.resolved, $0, in: source, at: now) }
+        }
+    }
+
     public static func append(_ events: [HistoryEvent]) throws {
         guard !events.isEmpty else { return }
         let url = Store.historyURL

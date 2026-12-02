@@ -32,6 +32,11 @@ public struct Check: Codable, Identifiable, Hashable, Sendable {
     /// When the value was measured, when that differs from when Velto checked.
     public var observedAt: Date?
 
+    /// The fields shared with an alert for filtering and export.
+    public var alertDetails: Alert {
+        Alert(id: "check/" + id, name: name, severity: state.severity, summary: display, activeAt: observedAt)
+    }
+
     public init(id: String, name: String, value: Double? = nil, display: String, state: CheckState, message: String? = nil,
                 gauge: Double? = nil, resetsAt: Date? = nil, observedAt: Date? = nil) {
         self.id = id; self.name = name; self.value = value; self.display = display; self.state = state; self.message = message
@@ -169,8 +174,11 @@ public struct SourceResult: Sendable {
     public var checks: [Check]
     /// A total beside the alerts, e.g. a bare number or a paged list. Counted when larger than `alerts`.
     public var count: Int?
-    public init(alerts: [Alert] = [], checks: [Check] = [], count: Int? = nil) {
+    public var suppressedAlerts: [Alert]
+
+    public init(alerts: [Alert] = [], checks: [Check] = [], count: Int? = nil, suppressedAlerts: [Alert] = []) {
         self.alerts = alerts; self.checks = checks; self.count = count
+        self.suppressedAlerts = suppressedAlerts
     }
 
     /// The alerts, or the reported count when it is larger.

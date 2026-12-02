@@ -308,3 +308,53 @@ extension CoreTests {
         #expect(alerts.contains("production  not checked yet") && !alerts.contains("0 firing"), "alerts per-source line")
     }
 }
+
+extension CoreTests {
+    @Test("#30: upstream suppression neither resolves nor restarts an alert")
+    func upstreamSuppression() throws {
+        let source = ok(prod, [critical])
+        let data = Data(#"[{"labels":{"alertname":"HighMemoryUsage"},"fingerprint":"1","status":{"state":"suppressed"}}]"#.utf8)
+        let checked = try AlertParser.alertmanagerResult(data)
+        #expect(checked.alerts.isEmpty && checked.suppressedAlerts.map(\.id) == [critical.id])
+        let suppressed = SnapshotMerge.merge(previous: source, result: .success(checked), now: now)
+        #expect(suppressed.ended.isEmpty && suppressed.source.resolved.isEmpty && suppressed.source.alerts.isEmpty)
+        let restored = SnapshotMerge.merge(previous: suppressed.source, result: .success([critical]), now: now + 30)
+        #expect(restored.started.isEmpty && restored.source.alerts.map(\.id) == [critical.id])
+        let resolved = SnapshotMerge.merge(previous: suppressed.source, result: .success(SourceResult()), now: now + 30)
+        #expect(resolved.ended.map(\.id) == [critical.id])
+    }
+
+    @Test("#84: a more severe alert replaces its notice without starting a new event")
+    func escalation() {
+        var older = warning
+        older.firstSeen = now - 3600
+        var newer = older
+        newer.severity = .critical
+        let escalated = SnapshotMerge.merge(previous: ok(prod, [older]), result: .success([newer]), now: now)
+        #expect(escalated.escalated.map(\.id) == [newer.id] && escalated.started.isEmpty)
+        #expect(escalated.escalated.first?.firstSeen == older.firstSeen)
+        let deescalated = SnapshotMerge.merge(previous: escalated.source, result: .success([older]), now: now + 30)
+        #expect(deescalated.escalated.isEmpty)
+    }
+
+    @Test("#85 and #99: a breached check counts but is not a snoozable alert")
+    func breachedCheckStatus() {
+        let check = Check(id: "disk", name: "Disk", display: "1 %", state: .crit)
+        let snap = snapshot([ok(prod).with(checks: [check])])
+        let status = Status(snapshot: snap, now: now)
+        #expect(status.firing == 1 && status.worst == .critical)
+        #expect(snap.firing(now: now).isEmpty)
+        #expect(AlertFilter(minimum: .critical, text: "disk").matches(check.alertDetails))
+    }
+
+    @Test("#103 and #105: paused and disabled sources have distinct status")
+    func inactiveSourceStatus() throws {
+        let status = Status(snapshot: snapshot([ok(prod), paused(lab)]), now: now)
+        #expect(status.healthySources == 1 && status.sources == 1 && status.paused == 1)
+        let disabled = Snapshot(disabledSources: 2)
+        let decoded = try Store.decoder.decode(Snapshot.self, from: Store.encoder.encode(disabled))
+        let off = Status(snapshot: decoded, now: now)
+        #expect(off.health == .off && !off.compact.isEmpty)
+        #expect(off.detail(now: now).contains("All sources are off"))
+    }
+}

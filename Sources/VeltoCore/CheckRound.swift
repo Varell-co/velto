@@ -44,10 +44,12 @@ public enum CheckRound {
         /// Every alert that stopped firing, notifiable or not: its delivered notification is out of date.
         case ended([Item])
         case newAlerts([Item])
+        case escalated([Item])
+        case suppressed([Item])
         /// Only when the user asked to hear about resolved alerts.
         case resolved([Item])
         case reminders([Item])
-        case outages(down: [SourceSnapshot], up: [SourceSnapshot])
+        case outages(down: [SourceSnapshot], up: [SourceSnapshot], withdraw: [SourceSnapshot])
     }
 
     /// Applies `results` for the sources in `polled`, a round started at `pollStarted` under `generation`.
@@ -56,6 +58,8 @@ public enum CheckRound {
                              to state: inout State, now: Date) -> [Effect] {
         var started: [Item] = []
         var ended: [Item] = []
+        var escalated: [Item] = []
+        var suppressed: [Item] = []
         var checked: [SourceSnapshot] = []
         var events: [InfrastructureEvent] = []
         for index in state.snapshot.sources.indices {
@@ -74,6 +78,8 @@ public enum CheckRound {
             state.snapshot.sources[index] = merged.source
             if case .success = result {
                 Snooze.endResolved(&state.config.mutes, source: merged.source)
+                let suppressedIDs = Set(merged.source.suppressedAlerts.map(\.id))
+                suppressed += previous.alerts.filter { suppressedIDs.contains($0.id) }.map { (merged.source, $0) }
                 let gap = eventGap(for: current, in: state.config)
                 if generation == state.eventGeneration, (0...60).contains(now.timeIntervalSince(pollStarted)) {
                     let hasBaseline = state.eventBaselines[previous.id] != nil
@@ -88,6 +94,7 @@ public enum CheckRound {
             }
             started += merged.started.map { (merged.source, $0) }
             ended += merged.ended.map { (merged.source, $0) }
+            escalated += merged.escalated.map { (merged.source, $0) }
             checked.append(merged.source)
         }
         state.snapshot.checkedAt = now
@@ -100,22 +107,30 @@ public enum CheckRound {
         if !history.isEmpty { effects.append(.history(history)) }
         if !events.isEmpty { effects.append(.infrastructure(events)) }
         if !ended.isEmpty { effects.append(.ended(ended)) }
+        if !suppressed.isEmpty { effects.append(.suppressed(suppressed)) }
         // Every rule here silences notifications only; the counts above already stand.
         let config = state.config
         func notifiable(_ item: Item) -> Bool { config.shouldNotify(item.alert, sourceID: item.source.id, now: now) }
         let reminders = config.remindMinutes.map { minutes in
             Reminders.due(state.snapshot.sources, last: &state.lastReminded, interval: TimeInterval(minutes * 60), now: now)
         } ?? []
-        let outage = state.outages.update(checked)
+        let intervals = Dictionary(config.sources.map { ($0.id, config.interval(for: $0)) }, uniquingKeysWith: { first, _ in first })
+        func reportOutage(_ id: UUID) -> Bool { config.shouldNotifySource(id, now: now) }
+        let outage = state.outages.update(checked, now: now, minimumSpan: { max(30, TimeInterval(intervals[$0] ?? 30)) },
+                                          canReport: reportOutage)
         let new = started.filter(notifiable)
         let resolved = ended.filter(notifiable)
         if !new.isEmpty { effects.append(.newAlerts(new)) }
+        let escalation = escalated.filter(notifiable)
+        if !escalation.isEmpty { effects.append(.escalated(escalation)) }
         if !resolved.isEmpty, config.notifyResolved { effects.append(.resolved(resolved)) }
         let remind = reminders.filter(notifiable)
+        for item in remind { state.lastReminded[Reminders.key(item.source.id, item.alert.id)] = now }
         if !remind.isEmpty { effects.append(.reminders(remind)) }
-        let down = outage.down.filter { config.shouldNotifySource($0.id, now: now) }
-        let up = outage.up.filter { config.shouldNotifySource($0.id, now: now) }
-        if !down.isEmpty || !up.isEmpty { effects.append(.outages(down: down, up: up)) }
+        let up = outage.up.filter { reportOutage($0.id) }
+        if !outage.down.isEmpty || !outage.up.isEmpty {
+            effects.append(.outages(down: outage.down, up: up, withdraw: outage.up))
+        }
         return effects
     }
 

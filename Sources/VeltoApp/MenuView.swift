@@ -143,7 +143,7 @@ struct MenuView: View {
                     .contextMenu {
                         Button("Edit Source…") { actions.edit(source.id) }
                         if let link { Button("Open Dashboard") { actions.open(link) } }
-                        if SourceState(snapshot: source, now: now).firing > 0 {
+                        if !source.firing(now: now).isEmpty {
                             Menu("Snooze All in \(source.name)") {
                                 ForEach(Snooze.presets(now: now), id: \.label) { preset in
                                     Button(preset.label) { monitor.snoozeAll(in: source.id, until: preset.until) }
@@ -154,6 +154,8 @@ struct MenuView: View {
                         Button("Turn Off Source") { monitor.setEnabled(false, source: source.id) }
                     }
                 }
+            } else if status.health == .off {
+                MenuRow(symbol: "pause.circle", title: "All Sources Are Off") { actions.window(.sources) }
             } else {
                 MenuRow(symbol: "plus.circle", title: "Add a Source…") { actions.settings(true) }
             }
@@ -188,6 +190,7 @@ struct MenuView: View {
         case .stale: status.checkedAt.map { "Stale · checked \(Format.ago($0, now: now))" } ?? "Stale"
         case .loading: "Checking…"
         case .unconfigured: "No sources yet"
+        case .off: status.headline
         case .unavailable: "Not running"
         case .paused: "Paused · \(status.pausedReason ?? "")"
         }
@@ -282,6 +285,8 @@ private struct SourcePage: View {
                         }
                     }
                 }
+            } else {
+                EmptyNote(text: config.map { $0.enabled ? $0.kind.incompleteHint : "This source is off" } ?? "This source was removed")
             }
         }
     }
@@ -683,7 +688,7 @@ private struct SectionTitle: View {
     }
 }
 
-private struct CheckRow: View {
+struct CheckRow: View {
     let check: Check
     var now = Date()
 
@@ -885,7 +890,7 @@ private struct NotificationsRow: View {
                 menu.addItem(ActionItem(preset.label) { monitor.pauseNotifications(until: preset.until) })
             }
         }
-        if Status(snapshot: monitor.snapshot).firing > 0 {
+        if !monitor.snapshot.firing().isEmpty {
             menu.addItem(.separator())
             let snooze = NSMenuItem(title: "Snooze All Firing", action: nil, keyEquivalent: "")
             snooze.submenu = NSMenu()

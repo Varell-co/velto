@@ -128,11 +128,14 @@ import Testing
         var warm = warning; warm.firstSeen = now.addingTimeInterval(-5 * 3600)
         var last: [String: Date] = [:]
         var due = Reminders.due([ok(prod, [fresh, old, warm])], last: &last, interval: 3600, now: now)
-        #expect(due.map(\.alert.id) == ["old"], "only critical alerts past the interval remind: \(due.map(\.alert.id))")
+        #expect(due.isEmpty, "alerts whose reminder clock is new wait a full interval")
+        #expect(last[Reminders.key(prod.id, old.id)] == now)
+        #expect(last[Reminders.key(prod.id, warm.id)] == nil)
         due = Reminders.due([ok(prod, [fresh, old, warm])], last: &last, interval: 3600, now: now.addingTimeInterval(60))
         #expect(due.isEmpty, "a reminder waits a full interval")
         due = Reminders.due([ok(prod, [fresh, old])], last: &last, interval: 3600, now: now.addingTimeInterval(3601))
         #expect(Set(due.map(\.alert.id)) == ["1", "old"], "both remind after another interval")
+        #expect(last[Reminders.key(prod.id, old.id)] == now, "the caller advances the clock after filtering")
         _ = Reminders.due([ok(prod, [fresh])], last: &last, interval: 3600, now: now.addingTimeInterval(3700))
         #expect(last.count == 1, "resolved alerts are forgotten")
         var seeded = Reminders.seed([ok(prod, [old])], now: now)
@@ -143,15 +146,17 @@ import Testing
 
         // Outages: two failures in a row, reported back once.
         var tracker = OutageTracker()
-        #expect(tracker.update([failed(prod)]).down.isEmpty, "one failure is a blip")
-        #expect(tracker.update([failed(prod)]).down.map(\.id) == [prod.id], "second failure reports down")
-        #expect(tracker.update([failed(prod)]).down.isEmpty, "down reported once")
-        #expect(tracker.update([ok(prod)]).up.map(\.id) == [prod.id], "recovery reported")
-        _ = tracker.update([failed(lab)])
-        #expect(tracker.update([ok(lab)]).up.isEmpty, "a blip isn't reported back")
-        _ = tracker.update([failed(lab)]); _ = tracker.update([failed(lab)])
+        #expect(tracker.update([failed(prod)], now: now).down.isEmpty, "one failure is a blip")
+        #expect(tracker.update([failed(prod)], now: now + 1).down.isEmpty, "a fast retry is still a blip")
+        #expect(tracker.update([failed(prod)], now: now + 60).down.map(\.id) == [prod.id], "a sustained failure reports down")
+        #expect(tracker.update([failed(prod)], now: now + 90).down.isEmpty, "down reported once")
+        #expect(tracker.update([ok(prod)], now: now + 120).up.map(\.id) == [prod.id], "recovery reported")
+        _ = tracker.update([failed(lab)], now: now)
+        #expect(tracker.update([ok(lab)], now: now + 60).up.isEmpty, "a blip isn't reported back")
+        _ = tracker.update([failed(lab)], now: now)
+        _ = tracker.update([failed(lab)], now: now + 60)
         tracker.forget(lab.id)
-        #expect(tracker.update([ok(lab)]).up.isEmpty, "forgotten sources aren't reported back")
+        #expect(tracker.update([ok(lab)], now: now + 120).up.isEmpty, "forgotten sources aren't reported back")
 
         // Backup round trip and dedupe.
         let data = try Backup.export([prod, lab])
@@ -170,10 +175,7 @@ import Testing
         #expect(prod.isActive && !off.isActive, "switched-off sources aren't checked")
     }
 
-    @Test("Paused sources") func paused() throws {
-        func paused(_ source: Source, _ alerts: [Alert] = [], reason: String = "VPN required") -> SourceSnapshot {
-            var s = failed(source, alerts); s.pausedReason = reason; return s
-        }
+    @Test("Paused sources") func pausedSources() throws {
         let mixed = Status(snapshot: snapshot([ok(prod), paused(lab, [critical])]), now: now)
         #expect(mixed.health == .healthy && mixed.offline == 0 && mixed.paused == 1 && mixed.firing == 0, "paused is not offline, cached alerts not counted")
         #expect(mixed.detail(now: now) == "Last checked 10s ago · 1 source healthy · 1 paused", "mixed detail")
@@ -267,5 +269,54 @@ extension VeltoHome {
         let added = try Backup.sources(from: try Backup.export([command, insecure, plain]), existing: [])
         #expect(added.map(\.enabled) == [false, false, true])
         #expect(added.map(\.tokenCommand)[0] == "az account get-access-token", "kept, for review")
+    }
+}
+
+extension NotifyTests {
+    @Test("#28 and #98: paused or offline reminders keep their time")
+    func unavailableReminders() {
+        var old = critical
+        old.firstSeen = now - 5 * 3600
+        let key = Reminders.key(prod.id, old.id)
+        let interval: TimeInterval = 4 * 3600
+        var last: [String: Date] = [:]
+        #expect(Reminders.due([ok(prod, [old])], last: &last, interval: interval, now: now).isEmpty)
+        #expect(last[key] == now)
+        #expect(Reminders.due([paused(prod, [old])], last: &last, interval: interval, now: now + interval).isEmpty)
+        #expect(last[key] == now)
+        #expect(Reminders.due([failed(prod, [old])], last: &last, interval: interval, now: now + interval + 1).isEmpty)
+        #expect(last[key] == now)
+        #expect(Reminders.due([ok(prod, [old])], last: &last, interval: interval, now: now + interval + 2).count == 1)
+
+        last[key] = now
+        #expect(Reminders.due([failed(prod, [old])], last: &last, interval: interval, now: now + 30).isEmpty)
+        #expect(Reminders.due([ok(prod, [old])], last: &last, interval: interval, now: now + 60).isEmpty)
+        #expect(last[key] == now)
+    }
+
+    @Test("#72: batch snooze payload keeps each source and alert")
+    func batchPayload() {
+        let items = [
+            NotificationAlert(sourceID: prod.id, alertID: critical.id, name: critical.name),
+            NotificationAlert(sourceID: lab.id, alertID: warning.id, name: warning.name),
+        ]
+        #expect(items.map(\.payload).compactMap(NotificationAlert.init(payload:)) == items)
+        #expect(NotificationAlert(payload: ["source": "not-a-uuid", "alert": "1", "name": "Test"]) == nil)
+    }
+
+    @Test("#53: snooze output includes resolved and weekday dates")
+    func snoozeEndLabels() {
+        var resolved = critical
+        resolved.snoozedUntil = Mute.resolvedEnd
+        var timed = warning
+        let end = Calendar.current.date(byAdding: .day, value: 3, to: now)!
+        timed.snoozedUntil = end
+        let snap = snapshot([ok(prod, [resolved, timed])])
+        let texts = [Render.alerts(snap, style: .init(color: false), now: now), Render.xbar(snap, cli: "velto", now: now)]
+        for text in texts {
+            #expect(text.contains("snoozed until resolved"))
+            #expect(text.contains("snoozed until " + Format.until(end, now: now)))
+            #expect(Format.until(end, now: now) != Format.clock(end))
+        }
     }
 }

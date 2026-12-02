@@ -4,6 +4,15 @@ import Foundation
 /// the only process that reads the Keychain or calls a source, so a snooze from the terminal and one from the
 /// menu go through the same code. Requests and replies travel as JSON over `ControlSocket`.
 public enum Control {
+    public static func selectorError(positional: Bool, target: Bool, byName: Bool = false,
+                                     all: Bool = false, match: Bool = false) -> String? {
+        if (all || match) && (positional || target || byName) {
+            return "Use --all or --match separately from ALERT, --target and --name"
+        }
+        if all && match { return "Use either --all or --match" }
+        return nil
+    }
+
     /// App preferences kept in UserDefaults rather than the config, because they are about this Mac's UI.
     public enum Preference: String, Codable, CaseIterable, Sendable {
         case notifications, menuBarCount, globalShortcut, launchAtLogin

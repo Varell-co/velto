@@ -36,7 +36,8 @@ final class Monitor: ObservableObject {
     /// Critical alerts still firing after the reminder interval.
     var onReminders: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
     /// Sources that went unreachable for two checks in a row, and ones that came back.
-    var onOutages: ((_ down: [SourceSnapshot], _ up: [SourceSnapshot]) -> Void)?
+    var onOutages: ((_ down: [SourceSnapshot], _ up: [SourceSnapshot], _ withdraw: [SourceSnapshot]) -> Void)?
+    var onEscalatedAlerts: (([CheckRound.Item]) -> Void)?
     var onInfrastructureEvents: (([InfrastructureEvent]) -> Void)?
 
     private var timer: Timer?
@@ -185,11 +186,12 @@ final class Monitor: ObservableObject {
             switch effect {
             case .history: break
             case .infrastructure(let events): onInfrastructureEvents?(events)
-            case .ended(let items): onEndedAlerts?(items)
+            case .ended(let items), .suppressed(let items): onEndedAlerts?(items)
+            case .escalated(let items): onEscalatedAlerts?(items)
             case .newAlerts(let items): onNewAlerts?(items)
             case .resolved(let items): onResolvedAlerts?(items)
             case .reminders(let items): onReminders?(items)
-            case let .outages(down, up): onOutages?(down, up)
+            case let .outages(down, up, withdraw): onOutages?(down, up, withdraw)
             }
         }
     }
@@ -200,8 +202,7 @@ final class Monitor: ObservableObject {
 
     /// Snoozes one alert, or every alert with its name in that source, until `until`. Local only.
     func snooze(_ alert: Alert, in sourceID: UUID, scope: Snooze.Scope, until: Date) {
-        config.mutes.removeAll { $0.sourceID == sourceID && $0.alertName == alert.name && (scope == .name || $0.alertID == alert.id) }
-        config.mutes.append(Mute(sourceID: sourceID, alertName: alert.name, alertID: scope == .alert ? alert.id : nil, until: until))
+        Snooze.set(&config.mutes, alert: alert, in: sourceID, scope: scope, until: until)
         applyMutes()
         save()
     }
@@ -254,11 +255,18 @@ final class Monitor: ObservableObject {
     /// Snoozes every alert firing right now, in one source or everywhere. The "I'm on it" button.
     func snoozeAll(in sourceID: UUID? = nil, until: Date) {
         let now = Date()
-        for source in snapshot.sources where sourceID == nil || source.id == sourceID {
-            for alert in source.firing(now: now) {
-                config.mutes.removeAll { $0.sourceID == source.id && $0.alertID == alert.id }
-                config.mutes.append(Mute(sourceID: source.id, alertName: alert.name, alertID: alert.id, until: until))
-            }
+        let items = snapshot.sources.filter { sourceID == nil || $0.id == sourceID }.flatMap { source in
+            source.firing(now: now).map { NotificationAlert(sourceID: source.id, alertID: $0.id, name: $0.name) }
+        }
+        snoozeBatch(items, until: until)
+    }
+
+    func snoozeBatch(_ items: [NotificationAlert], until: Date) {
+        guard !items.isEmpty else { return }
+        let sources = Dictionary(snapshot.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for item in items {
+            guard let alert = sources[item.sourceID]?.alerts.first(where: { $0.id == item.alertID }) else { continue }
+            Snooze.set(&config.mutes, alert: alert, in: item.sourceID, scope: .alert, until: until)
         }
         applyMutes()
         save()
@@ -326,6 +334,15 @@ final class Monitor: ObservableObject {
         let old = config
         change(&config)
         guard config != old else { return }
+        let active = Set(config.sources.filter(\.isActive).map(\.id))
+        let dropped = snapshot.sources.filter { !active.contains($0.id) }
+        let at = Date()
+        let closed = History.closingEvents(for: dropped, at: at)
+        if !closed.isEmpty {
+            onEndedAlerts?(dropped.flatMap { source in source.alerts.map { (source, $0) } })
+            persist("history.jsonl") { try History.append(closed) }
+            recentEvents += closed
+        }
         for source in config.sources {
             if let before = old.sources.first(where: { $0.id == source.id }), Source.connectionChanged(before, source),
                let index = snapshot.sources.firstIndex(where: { $0.id == source.id }) {
@@ -373,6 +390,7 @@ final class Monitor: ObservableObject {
     /// Sources still being filled in stay out of the snapshot: a half-typed URL is not "offline".
     private func reconcile() {
         snapshot.refreshSeconds = config.shortestInterval
+        snapshot.disabledSources = config.sources.allSatisfy { !$0.enabled } ? config.sources.count : 0
         let active = config.sources.filter(\.isActive)
         let ids = Set(active.map(\.id))
         eventBaselines = eventBaselines.filter { ids.contains($0.key) }

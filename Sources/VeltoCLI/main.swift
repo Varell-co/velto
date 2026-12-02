@@ -31,6 +31,7 @@ Act:
   velto unsnooze ALERT|ID [--source NAME]  ·  velto unsnooze --all [--source NAME]
   velto silence ALERT [--source NAME] [--target TEXT] [--name] [--for DURATION] [--comment TEXT]
   velto silence --match 'label="value"' ... --source NAME [--for DURATION] [--comment TEXT]
+  Choose one selector form for snooze or silence. Until-resolved snoozes must match a firing alert.
   velto unsilence ID [--source NAME]
   velto pause [--for DURATION]   pause notifications  ·  velto resume
   velto refresh            ask the app to check all sources now

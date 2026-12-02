@@ -8,6 +8,7 @@ public struct MergeResult: Sendable {
     public var started: [Alert]
     /// Alerts that stopped firing in this check, under the same baseline rule.
     public var ended: [Alert]
+    public var escalated: [Alert]
 }
 
 /// Folds one check result into a source's previous state. Pure, so the checks can pin it down; the app
@@ -31,18 +32,30 @@ public enum SnapshotMerge {
         guard case .success(let checked) = result else {
             // A failed check changes nothing but the error: cached alerts and checks stay, marked as such.
             if case .failure(let error) = result { next.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
-            return MergeResult(source: next, started: [], ended: [])
+            return MergeResult(source: next, started: [], ended: [], escalated: [])
         }
         let fresh = checked.alerts.prefix(alertLimit).map(trimmed)
         next.checks = checked.checks
         next.count = checked.count
         let hasBaseline = previous.lastSuccess != nil
         let known = Dictionary(previous.alerts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let previouslySuppressed = Dictionary(previous.suppressedAlerts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        next.suppressedAlerts = checked.suppressedAlerts.prefix(alertLimit).map { alert in
+            var alert = trimmed(alert)
+            if let before = known[alert.id] { alert.firstSeen = before.firstSeen ?? previous.lastSuccess ?? now }
+            else { alert.firstSeen = previouslySuppressed[alert.id]?.firstSeen }
+            return alert
+        }
+        let suppressed = Set(next.suppressedAlerts.map(\.id))
         var started: [Alert] = []
+        var escalated: [Alert] = []
         next.alerts = fresh.map { alert in
             var alert = alert
             if let before = known[alert.id] {
                 alert.firstSeen = before.firstSeen ?? previous.lastSuccess ?? now
+                if alert.severity < before.severity { escalated.append(alert) }
+            } else if let before = previouslySuppressed[alert.id] {
+                alert.firstSeen = before.firstSeen ?? alert.activeAt ?? now
             } else if hasBaseline {
                 alert.firstSeen = now
                 started.append(alert)
@@ -53,12 +66,14 @@ public enum SnapshotMerge {
             return alert
         }
         let firing = Set(fresh.map(\.id))
-        let ended = hasBaseline ? previous.alerts.filter { !firing.contains($0.id) } : []
-        let carried = next.resolved.filter { !firing.contains($0.id) && !ended.map(\.id).contains($0.id) }
+        let tracked = previous.alerts + previous.suppressedAlerts.filter { $0.firstSeen != nil }
+        let ended = hasBaseline ? tracked.filter { !firing.contains($0.id) && !suppressed.contains($0.id) } : []
+        let endedIDs = Set(ended.map(\.id))
+        let carried = next.resolved.filter { !firing.contains($0.id) && !endedIDs.contains($0.id) && !suppressed.contains($0.id) }
         next.resolved = Array((ended.map { ResolvedAlert(alert: $0, resolvedAt: now) } + carried).prefix(resolvedLimit))
         next.error = nil
         next.lastSuccess = now
-        return MergeResult(source: next, started: started, ended: ended)
+        return MergeResult(source: next, started: started, ended: ended, escalated: escalated)
     }
 
     static func trimmed(_ alert: Alert) -> Alert {

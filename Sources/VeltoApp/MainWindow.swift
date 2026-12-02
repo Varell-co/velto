@@ -236,7 +236,7 @@ private struct HeaderActions: View {
                         }
                     }
                 }
-                if Status(snapshot: monitor.snapshot).firing > 0 {
+                if !monitor.snapshot.firing().isEmpty {
                     Menu("Snooze All Firing") {
                         ForEach(Snooze.presets(), id: \.label) { preset in Button(preset.label) { monitor.snoozeAll(until: preset.until) } }
                     }
@@ -365,20 +365,22 @@ private struct OverviewPage: View {
         case .stale: return "Showing cached alerts. The last check is too old to trust."
         case .loading: return "Checking your sources for the first time…"
         case .paused: return "Paused: \(status.pausedReason ?? "waiting for the network"). Velto checks again when the network changes."
+        case .off: return status.detail()
         case .unconfigured, .unavailable: return "Add a Prometheus or Grafana Mimir source to get started."
         }
     }
 
     private func stats(_ status: Status, now: Date) -> some View {
-        let alerts = monitor.snapshot.firing(now: now)
-        let sources = monitor.snapshot.sources
-        let healthy = sources.filter { $0.lastSuccess != nil && !$0.isOffline }.count
+        let severities = monitor.snapshot.firing(now: now).map(\.severity)
+            + monitor.snapshot.sources.flatMap(\.breaches).map(\.state.severity)
         return HStack(spacing: 14) {
             StatTile(icon: "exclamationmark.triangle.fill", tint: Glass.critical, label: "Critical",
-                     value: "\(alerts.filter { $0.severity == .critical || $0.severity == .none }.count)")
+                     value: "\(severities.filter { $0 == .critical || $0 == .none }.count)")
             StatTile(icon: "exclamationmark.circle.fill", tint: Glass.warning, label: "Warnings",
-                     value: "\(alerts.filter { $0.severity == .warning || $0.severity == .info }.count)")
-            StatTile(icon: "checkmark.circle.fill", tint: Glass.healthy, label: "Sources OK", value: "\(healthy)/\(sources.count)")
+                     value: "\(severities.filter { $0 == .warning || $0 == .info }.count)")
+            StatTile(icon: "checkmark.circle.fill", tint: Glass.healthy, label: "Sources OK",
+                     value: "\(status.healthySources)/\(status.sources)",
+                     detail: status.paused == 0 ? nil : "\(status.paused) paused")
             StatTile(icon: "clock.fill", tint: Theme.iris, label: "Last checked",
                      value: status.checkedAt.map { Format.ago($0, now: now) } ?? "Never")
         }
@@ -412,6 +414,7 @@ private struct StatTile: View {
     let tint: Color
     let label: String
     let value: String
+    var detail: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -421,6 +424,7 @@ private struct StatTile: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(value).font(.system(size: 26, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 Text(label).font(.system(size: 12)).foregroundStyle(Glass.muted)
+                if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Glass.muted) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -553,7 +557,11 @@ private struct AlertsPage: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let status = Status(snapshot: monitor.snapshot, now: context.date)
-            let groups = monitor.snapshot.sources.map { source in (source, source.alerts.filter(filter.matches)) }.filter { !$0.1.isEmpty }
+            let sources = monitor.snapshot.sources
+            let groups = sources.map { source in
+                (source, source.alerts.filter(filter.matches), source.breaches.filter { filter.matches($0.alertDetails) })
+            }.filter { !$0.1.isEmpty || !$0.2.isEmpty }
+            let hasEntries = sources.contains { !$0.alerts.isEmpty || !$0.breaches.isEmpty }
             let shownHistory = history.filter(matchesSearch)
             Page(title: "Alerts", subtitle: status.firing == 0 ? "Nothing firing" : "\(status.firing) firing across \(Format.count(status.sources, "source"))") {
                 header
@@ -566,7 +574,7 @@ private struct AlertsPage: View {
                             search(prompt: "Search history")
                         }
                         Spacer()
-                        if !showHistory, status.firing > 0 {
+                        if !showHistory, !monitor.snapshot.firing(now: context.date).isEmpty {
                             Menu {
                                 ForEach(Snooze.presets(now: context.date), id: \.label) { preset in
                                     Button(preset.label) { monitor.snoozeAll(until: preset.until) }
@@ -589,13 +597,13 @@ private struct AlertsPage: View {
                     } else {
                         filters
                         if groups.isEmpty {
-                            GlassEmpty(icon: monitor.snapshot.alerts.isEmpty ? "checkmark.seal" : "magnifyingglass",
-                                       title: monitor.snapshot.alerts.isEmpty ? "No firing alerts" : "No matches",
-                                       text: monitor.snapshot.alerts.isEmpty ? status.detail(now: context.date) : "Try a different search or severity.")
+                            GlassEmpty(icon: hasEntries ? "magnifyingglass" : "checkmark.seal",
+                                       title: hasEntries ? "No matches" : "No firing alerts or breached checks",
+                                       text: hasEntries ? "Try a different search or severity." : status.detail(now: context.date))
                                 .padding(.top, 60)
                         } else {
-                            ForEach(groups, id: \.0.id) { source, alerts in
-                                group(source, alerts, now: context.date)
+                            ForEach(groups, id: \.0.id) { source, alerts, checks in
+                                group(source, alerts, checks: checks, now: context.date)
                             }
                         }
                     }
@@ -612,6 +620,9 @@ private struct AlertsPage: View {
     /// as in `velto alerts --format csv`).
     private func exportButton(history: [HistoryEvent], now: Date) -> some View {
         let rows = Export.alertRows(monitor.snapshot, filter: filter, now: now)
+            + monitor.snapshot.sources.flatMap { source in
+                source.breaches.map(\.alertDetails).filter(filter.matches).map { Export.AlertRow(source: source.name, alert: $0) }
+            }
         return Button {
             if showHistory {
                 ExportPanel.save(prefix: "velto-history") { Export.history(history, format: $0) }
@@ -621,7 +632,7 @@ private struct AlertsPage: View {
         } label: { Label("Export…", systemImage: "square.and.arrow.up") }
             .buttonStyle(GlassButtonStyle())
             .disabled(showHistory ? history.isEmpty : rows.isEmpty)
-            .help(showHistory ? "Save the events shown as CSV or JSON." : "Save the firing alerts shown as CSV or JSON.")
+            .help(showHistory ? "Save the events shown as CSV or JSON." : "Save the firing alerts and breached checks shown as CSV or JSON.")
     }
 
     private func loadHistory() {
@@ -671,11 +682,11 @@ private struct AlertsPage: View {
         }
     }
 
-    private func group(_ source: SourceSnapshot, _ alerts: [Alert], now: Date) -> some View {
+    private func group(_ source: SourceSnapshot, _ alerts: [Alert], checks: [Check], now: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(source.name).font(.system(size: 14, weight: .semibold))
-                Text("\(alerts.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Glass.muted).monospacedDigit()
+                Text("\(alerts.count + checks.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Glass.muted).monospacedDigit()
                 if source.isOffline { Chip(text: "Unreachable · cached", color: Glass.warning) }
                 if let reason = source.pausedReason { Chip(text: "Paused · \(reason) · cached", color: Glass.muted) }
             }
@@ -697,6 +708,11 @@ private struct AlertsPage: View {
                             ForEach(group.alerts) { row($0, in: source, now: now).padding(.leading, 28) }
                         }
                     }
+                }
+                ForEach(checks) { check in
+                    CheckRow(check: check, now: now)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .opacity(source.isOffline ? 0.6 : 1)
                 }
             }
             .glassCard(padding: nil)

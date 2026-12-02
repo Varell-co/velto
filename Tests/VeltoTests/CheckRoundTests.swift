@@ -9,6 +9,8 @@ import Testing
             case .history: "history"
             case .infrastructure: "infrastructure"
             case .ended: "ended"
+            case .suppressed: "suppressed"
+            case .escalated: "escalated"
             case .newAlerts: "new"
             case .resolved: "resolved"
             case .reminders: "reminders"
@@ -51,7 +53,9 @@ import Testing
         t += 60
         let down = run(.failure(FetchError.http(502)), at: t)
         #expect(names(down) == ["outages"], "two failures in a row")
-        if case let .outages(downSources, up) = down.first { #expect(downSources.map(\.id) == [prod.id] && up.isEmpty) }
+        if case let .outages(downSources, up, withdraw) = down.first {
+            #expect(downSources.map(\.id) == [prod.id] && up.isEmpty && withdraw.isEmpty)
+        }
     }
 
     @Test("Snoozed alerts and paused sources stay quiet; a changed connection is skipped") func quiet() {
@@ -72,5 +76,40 @@ import Testing
         let before = state.snapshot.sources[0]
         _ = CheckRound.apply([prod.id: .checked(.success(SourceResult()))], polled: [prod], started: now, generation: state.eventGeneration, to: &state, now: now)
         #expect(state.snapshot.sources[0].alerts == before.alerts, "an answer from the old URL is dropped")
+    }
+}
+
+extension CheckRoundTests {
+    @Test("#28 and #29: quiet hours defer reminders and still withdraw announced outages")
+    func quietHours() {
+        let calendar = Calendar.current
+        let t = calendar.startOfDay(for: now) + 10 * 3600
+        let quiet = QuietHours(start: 9 * 60, end: 11 * 60, allowCritical: false)
+        let key = Reminders.key(prod.id, critical.id)
+        let config = Config(sources: [prod], quietHours: quiet, notifyOffline: true, remindMinutes: 30)
+        var state = CheckRound.State(config: config, snapshot: snapshot([ok(prod, [critical])]), lastReminded: [key: t - 3600])
+        func run(_ result: Result<SourceResult, Error>, at time: Date) -> [CheckRound.Effect] {
+            CheckRound.apply([prod.id: .checked(result)], polled: [prod], started: time,
+                             generation: state.eventGeneration, to: &state, now: time)
+        }
+        let success = Result<SourceResult, Error>.success(SourceResult(alerts: [critical]))
+        let failure = Result<SourceResult, Error>.failure(FetchError.http(503))
+        #expect(!names(run(success, at: t)).contains("reminders"))
+        #expect(state.lastReminded[key] == t - 3600)
+        #expect(!names(run(failure, at: t + 60)).contains("outages"))
+        #expect(!names(run(failure, at: t + 120)).contains("outages"))
+        #expect(!names(run(success, at: t + 180)).contains("outages"))
+        #expect(names(run(success, at: t + 7200)).contains("reminders"))
+        #expect(state.lastReminded[key] == t + 7200)
+
+        _ = run(failure, at: t + 7260)
+        #expect(names(run(failure, at: t + 7320)).contains("outages"))
+        state.config.quietHours = QuietHours(start: 12 * 60, end: 13 * 60)
+        let recovery = run(success, at: t + 7380)
+        if case let .outages(down, up, withdraw) = recovery.last {
+            #expect(down.isEmpty && up.isEmpty && withdraw.map(\.id) == [prod.id])
+        } else {
+            Issue.record("Expected an outage withdrawal")
+        }
     }
 }

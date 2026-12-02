@@ -97,6 +97,9 @@ func snoozeCommand() {
     let all = flag("--all")
     let alert = positional()
     done()
+    if let error = Control.selectorError(positional: alert != nil, target: target != nil, all: all, match: !conditions.isEmpty) {
+        fail(error)
+    }
     let untilResolved = duration?.lowercased() == "resolved"
     let end = untilResolved ? Mute.resolvedEnd : until(duration)
 
@@ -107,6 +110,10 @@ func snoozeCommand() {
     }
     if !conditions.isEmpty {
         guard let source = source ?? (config.sources.count == 1 ? config.sources[0] : nil) else { fail("--match needs --source") }
+        let matchExists = snapshot?.sources.first { $0.id == source.id }?.alerts.contains(where: conditions.matches) == true
+        guard Snooze.hasRequiredMatch(untilResolved: untilResolved, matchExists: matchExists) else {
+            fail("No firing alert matches this until-resolved snooze")
+        }
         print(send(.snoozeMatching(source: source.id, matchers: conditions, until: end, untilResolved: untilResolved)) ?? "")
         return
     }
@@ -115,8 +122,10 @@ func snoozeCommand() {
     // By id or by target: those alerts. By name: every alert with the name, now and later, as in the menu.
     let exact = target != nil || alerts.allSatisfy { $0.id == alert }
     if untilResolved {
-        let conditions = exact && alerts.count == 1 ? LabelMatcher.exact(alerts[0]) : [LabelMatcher("alertname", .equal, alerts[0].name)]
-        print(send(.snoozeMatching(source: entry.id, matchers: conditions, until: end, untilResolved: true)) ?? "")
+        let selectors = exact ? alerts.map { LabelMatcher.exact($0) } : [[LabelMatcher("alertname", .equal, alerts[0].name)]]
+        for conditions in selectors {
+            print(send(.snoozeMatching(source: entry.id, matchers: conditions, until: end, untilResolved: true)) ?? "")
+        }
     } else if exact {
         for alert in alerts { print(send(.snooze(source: entry.id, alert: alert, byName: false, until: end)) ?? "") }
     } else {
@@ -173,12 +182,15 @@ func silenceCommand() {
     let byName = flag("--name")
     let alert = positional()
     done()
+    if let error = Control.selectorError(positional: alert != nil, target: target != nil, byName: byName, match: !conditions.isEmpty) {
+        fail(error)
+    }
     if conditions.isEmpty {
         guard let alert else { fail("name an alert, or use --match · see: velto help") }
         let (entry, alerts) = oneSource(findAlerts(alert, source: source, target: target), alert)
         source = config.sources.first { $0.id == entry.id }
         if byName { conditions = [LabelMatcher("alertname", .equal, alerts[0].name)] }
-        else if alerts.count == 1 { conditions = LabelMatcher.exact(alerts[0]) }
+        else if alerts.count == 1 { conditions = LabelMatcher.exact(alerts[0], upstream: true) }
         else { fail("\(alerts.count) alerts are named \"\(alert)\" · pick one with --target, or silence them all with --name") }
     }
     guard let source else { fail("--match needs --source") }

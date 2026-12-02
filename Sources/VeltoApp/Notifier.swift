@@ -12,7 +12,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// "Snooze" buttons on a notification: source id, alert id, alert name, until.
     var onSnooze: ((UUID, String, String, Date) -> Void)?
     /// "Snooze All 1 Hour" on a batch notification.
-    var onSnoozeAll: ((Date) -> Void)?
+    var onSnoozeAll: (([NotificationAlert], Date) -> Void)?
     /// "Pause Notifications 1 Hour" on a batch notification.
     var onPause: ((Date) -> Void)?
     /// Read when posting, so sound follows Settings without being passed around.
@@ -79,7 +79,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             add(content, id: "batch-\(UUID().uuidString)", in: center)
             return
         }
-        for (source, alert) in new {
+        postFiringIndividually(new)
+    }
+
+    func postFiringIndividually(_ items: [CheckRound.Item]) {
+        guard Self.isEnabled, let center else { return }
+        for (source, alert) in items {
             let content = alertContent(alert, in: source)
             content.title = alert.name
             content.body = alert.summary ?? (alert.severity == .none ? "Firing" : "\(alert.severity.label) · firing")
@@ -93,6 +98,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if due.count > 3 {
             let content = batch(title: "\(due.count) critical alerts still firing", due)
             content.categoryIdentifier = Self.batchCategory
+            if config().sound.plays(for: .critical) { content.sound = .default }
             add(content, id: "reminder-batch-\(UUID().uuidString)", in: center)
             return
         }
@@ -126,11 +132,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// A resolved alert's "firing" notification is out of date: take it out of Notification Center.
     func withdraw(_ ended: [(source: SourceSnapshot, alert: Alert)]) {
         guard let center, !ended.isEmpty else { return }
-        center.removeDeliveredNotifications(withIdentifiers: ended.map { id($0.source, $0.alert) })
+        let identifiers = ended.map { id($0.source, $0.alert) }
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
-    func postOutages(down: [SourceSnapshot], up: [SourceSnapshot]) {
-        guard Self.isEnabled, let center else { return }
+    func postOutages(down: [SourceSnapshot], up: [SourceSnapshot], withdraw: [SourceSnapshot]) {
+        guard let center else { return }
+        if !withdraw.isEmpty {
+            let identifiers = withdraw.map { "outage-\($0.id.uuidString)" }
+            center.removePendingNotificationRequests(withIdentifiers: identifiers)
+            center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        }
+        guard Self.isEnabled else { return }
         for source in down {
             let content = UNMutableNotificationContent()
             content.title = "\(source.name) is unreachable"
@@ -141,7 +155,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             add(content, id: "outage-\(source.id.uuidString)", in: center)
         }
         for source in up {
-            center.removeDeliveredNotifications(withIdentifiers: ["outage-\(source.id.uuidString)"])
             let content = UNMutableNotificationContent()
             content.title = "\(source.name) is back"
             content.body = source.attention() == 0 ? "Reachable again · all clear" : "Reachable again · \(source.attention()) firing"
@@ -207,7 +220,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let shown = names.prefix(2).joined(separator: ", ") + (names.count > 2 ? " and \(names.count - 2) more" : "")
         content.subtitle = Array(Set(items.map(\.source.name))).sorted().joined(separator: ", ")
         content.body = shown
-        content.userInfo = ["source": items[0].source.id.uuidString]
+        let alerts = items.map { NotificationAlert(sourceID: $0.source.id, alertID: $0.alert.id, name: $0.alert.name) }
+        content.userInfo = ["source": items[0].source.id.uuidString, "alerts": alerts.map(\.payload)]
         return content
     }
 
@@ -230,7 +244,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             await MainActor.run { onPause?(presets[0].until) }
             return
         case Self.snoozeAllHour:
-            await MainActor.run { onSnoozeAll?(presets[0].until) }
+            let items = (info["alerts"] as? [[String: String]] ?? []).compactMap(NotificationAlert.init(payload:))
+            await MainActor.run { onSnoozeAll?(items, presets[0].until) }
             return
         case Self.openLink:
             if let link = Alert.web(info["link"] as? String) { await MainActor.run { _ = NSWorkspace.shared.open(link) } }

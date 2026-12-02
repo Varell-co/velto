@@ -220,10 +220,11 @@ import Testing
           {"name":"Cron","tags":"","status":"down","last_ping":null,"next_ping":null,"unique_key":"a4"},
           {"name":"Paused","status":"paused","unique_key":"a5"}]}
         """.utf8)
-        let hcAlerts = try Healthchecks.parse(hc)
+        let checkedAt = try #require(AlertParser.parseDate("2027-01-17T06:00:00Z"))
+        let hcAlerts = try Healthchecks.parse(hc, now: checkedAt)
         try #require(hcAlerts.map(\.id) == ["hc:a4", "hc:a3"], "down first, then grace: \(hcAlerts.map(\.id))")
         #expect(hcAlerts[0].summary == "Never pinged" && hcAlerts[0].target == nil && hcAlerts[0].severity == .critical, "never pinged")
-        #expect(hcAlerts[1].summary?.hasPrefix("No ping since ") == true && hcAlerts[1].target == "prod db" && hcAlerts[1].activeAt != nil, "late check")
+        #expect(hcAlerts[1].summary == "Last ping 2d ago" && hcAlerts[1].target == "prod db" && hcAlerts[1].activeAt != nil, "late check")
         var hcSource = Source(kind: .healthchecks, url: "https://healthchecks.io", auth: .apiKey)
         #expect(hcSource.request(credentials: Credentials(token: "k"))?.value(forHTTPHeaderField: "X-Api-Key") == "k"
               && hcSource.request(credentials: Credentials(token: "k"))?.value(forHTTPHeaderField: "Authorization") == nil, "X-Api-Key header")

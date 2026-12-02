@@ -64,6 +64,18 @@ public enum Grouping {
 public enum Snooze {
     public enum Scope: Sendable { case alert, name }
 
+    public static func set(_ mutes: inout [Mute], alert: Alert, in sourceID: UUID, scope: Scope, until: Date) {
+        mutes.removeAll { mute in
+            guard mute.sourceID == sourceID, mute.alertName == alert.name, mute.matchers == nil else { return false }
+            return scope == .name ? mute.alertID == nil : mute.alertID == alert.id
+        }
+        mutes.append(Mute(sourceID: sourceID, alertName: alert.name, alertID: scope == .alert ? alert.id : nil, until: until))
+    }
+
+    public static func hasRequiredMatch(untilResolved: Bool, matchExists: Bool) -> Bool {
+        !untilResolved || matchExists
+    }
+
     /// The menu's snooze choices: 1 hour, 4 hours, and 09:00 the next calendar day.
     public static func presets(now: Date = Date(), calendar: Calendar = .current) -> [(label: String, until: Date)] {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!

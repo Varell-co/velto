@@ -52,3 +52,14 @@ extension VeltoHome {
         }
     }
 }
+
+extension VeltoHome.HistoryTests {
+    @Test("#104: dropped sources contribute closing history events")
+    func closeDropped() {
+        let events = History.closingEvents(for: [ok(prod, [critical]), ok(lab, [warning])], at: now)
+        #expect(events == [
+            HistoryEvent(.resolved, critical, in: ok(prod), at: now),
+            HistoryEvent(.resolved, warning, in: ok(lab), at: now),
+        ])
+    }
+}

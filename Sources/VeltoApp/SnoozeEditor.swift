@@ -40,13 +40,23 @@ struct SnoozeEditor: View {
         self.sourceID = sourceID
         self.close = close
         alertName = alert.name
-        _rows = State(initialValue: LabelMatcher.exact(alert).map { Row(on: true, matcher: $0) })
+        let upstream = monitor.config.sources.first { $0.id == sourceID }?.kind.canSilence == true
+        _rows = State(initialValue: LabelMatcher.exact(alert, upstream: upstream).map { Row(on: true, matcher: $0) })
     }
 
     private var source: Source? { monitor.config.sources.first { $0.id == sourceID } }
     private var canSilence: Bool { source?.kind.canSilence == true }
-    private var matchers: [LabelMatcher] { rows.filter(\.on).map(\.matcher) }
-    private var valid: Bool { !matchers.isEmpty && matchers.allSatisfy(\.isValid) && (ending != .custom || customDate > Date()) }
+    private var matchers: [LabelMatcher] {
+        rows.filter(\.on).map { row in
+            var matcher = row.matcher
+            matcher.name = matcher.name.trimmingCharacters(in: .whitespaces)
+            return matcher
+        }
+    }
+    private var valid: Bool {
+        !matchers.isEmpty && matchers.allSatisfy(\.isValid) && (ending != .custom || customDate > Date())
+            && Snooze.hasRequiredMatch(untilResolved: ending == .resolved, matchExists: !matching.isEmpty)
+    }
     private var durations: [(label: String, until: Date)] { Snooze.durations(now: opened) }
 
     private var until: Date {
@@ -149,7 +159,7 @@ struct SnoozeEditor: View {
                 Text("Check at least one condition").font(.system(size: 12.5)).foregroundStyle(Glass.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if alerts.isEmpty {
-                Text("No firing alert matches right now").font(.system(size: 12.5)).foregroundStyle(Glass.muted)
+                Text(ending == .resolved ? "Until Resolved requires a matching firing alert." : "No firing alert matches right now").font(.system(size: 12.5)).foregroundStyle(Glass.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ForEach(alerts.prefix(6)) { alert in
@@ -206,7 +216,7 @@ struct SnoozeEditor: View {
     }
 
     private func submit() {
-        let matchers = matchers.map { var m = $0; m.name = m.name.trimmingCharacters(in: .whitespaces); return m }
+        let matchers = matchers
         switch action {
         case .snooze:
             monitor.snooze(matchers: matchers, in: sourceID, until: until, untilResolved: ending == .resolved)

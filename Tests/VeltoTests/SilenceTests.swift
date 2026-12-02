@@ -26,7 +26,11 @@ import Testing
 
         let exact = LabelMatcher.exact(db)
         #expect(exact.map(\.name) == ["alertname", "env", "instance"] && exact.allSatisfy { $0.op == .equal }, "exact: alertname first")
-        #expect(LabelMatcher.exact(plain).map(\.text) == [#"alertname="GitHub degraded""#])
+        #expect(LabelMatcher.exact(plain, upstream: true).map(\.text) == [#"alertname="GitHub degraded""#])
+        var other = plain
+        other.id = "other"
+        #expect(LabelMatcher.exact(plain).matches(plain))
+        #expect(!LabelMatcher.exact(plain).matches(other))
     }
 
     @Test("Matcher snoozes") func mutes() throws {
@@ -80,5 +84,31 @@ import Testing
         #expect(Format.until(now.addingTimeInterval(3 * 86400), now: now, calendar: utc) == "Thu 12:00")
         #expect(Format.until(now.addingTimeInterval(10 * 86400), now: now, calendar: utc) == "10 Dec 12:00")
         #expect(Format.until(Mute.resolvedEnd, now: now) == "resolved")
+    }
+}
+
+extension SilenceTests {
+    @Test("#73: snoozing by name keeps matcher and per-alert snoozes")
+    func keepsNarrowerSnoozes() {
+        let exact = Mute(sourceID: prod.id, alertName: warning.name, alertID: warning.id, until: now + 60)
+        let matched = Mute(sourceID: prod.id, alertName: warning.name, until: Mute.resolvedEnd,
+                           matchers: [LabelMatcher("alertname", .equal, warning.name)], untilResolved: true)
+        let broad = Mute(sourceID: prod.id, alertName: warning.name, until: now + 60)
+        var mutes = [exact, matched, broad]
+        Snooze.set(&mutes, alert: warning, in: prod.id, scope: .name, until: now + 120)
+        #expect(mutes.count == 3 && mutes.contains(exact) && mutes.contains(matched))
+        #expect(!mutes.contains(broad))
+    }
+
+    @Test("#61: until-resolved snoozes need a current match")
+    func untilResolvedMatch() {
+        let matcher = LabelMatcher("alertname", .equal, warning.name)
+        var mutes = [Mute(sourceID: prod.id, alertName: warning.name, until: Mute.resolvedEnd,
+                          matchers: [matcher], untilResolved: true)]
+        Snooze.endResolved(&mutes, source: ok(prod))
+        #expect(mutes.isEmpty)
+        #expect(!Snooze.hasRequiredMatch(untilResolved: true, matchExists: false))
+        #expect(Snooze.hasRequiredMatch(untilResolved: true, matchExists: true))
+        #expect(Snooze.hasRequiredMatch(untilResolved: false, matchExists: false))
     }
 }

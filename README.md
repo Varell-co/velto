@@ -25,7 +25,7 @@
 
 ![Velto Overview showing two critical alerts, one warning, two healthy sources and the menu bar preview](Branding/README/screen-overview.png)
 
-See how many alerts are firing across your sources, from Prometheus, Grafana, Loki, Uptime Kuma, Gatus, Healthchecks.io and PagerDuty to the status pages of GitHub, Cloudflare and other services you depend on. Velto can notify you when an alert starts firing and marks cached results when a source is unreachable.
+See how many alerts are firing across your sources, from Prometheus, Grafana, Loki, Uptime Kuma, Gatus, Healthchecks.io and PagerDuty to the status pages of GitHub, Cloudflare and other services you depend on. Velto can notify you when an alert starts firing or its severity rises, and marks cached results when a source is unreachable.
 
 ![Velto’s Alerts window with firing alerts grouped by source, search and severity filters](Branding/README/screen-controls.png)
 

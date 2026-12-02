@@ -63,22 +63,21 @@ extension Config {
 public enum Reminders {
     static func key(_ source: UUID, _ alert: String) -> String { "\(source.uuidString)/\(alert)" }
 
-    /// Alerts due for a reminder. `last` maps alert keys to when they last notified; alerts no longer
-    /// firing are dropped from it. A key seen for the first time starts at the alert's first sighting.
+    /// Seeds new critical alerts and retains the clock while their source is paused or offline.
+    /// The caller records a new time only after the reminder passes its notification rules.
     public static func due(_ sources: [SourceSnapshot], last: inout [String: Date], interval: TimeInterval,
                            now: Date) -> [(source: SourceSnapshot, alert: Alert)] {
         var due: [(source: SourceSnapshot, alert: Alert)] = []
         var seen = Set<String>()
-        for source in sources where !source.isPaused {
-            for alert in source.firing(now: now) where alert.severity == .critical {
+        for source in sources {
+            for alert in source.alerts where alert.severity == .critical {
                 let key = key(source.id, alert.id)
                 seen.insert(key)
-                let since = last[key] ?? alert.firstSeen ?? now
-                if now.timeIntervalSince(since) >= interval {
+                let since = last[key] ?? now
+                last[key] = since
+                if !source.isPaused, !source.isOffline, !alert.isSnoozed(now: now),
+                   now.timeIntervalSince(since) >= interval {
                     due.append((source, alert))
-                    last[key] = now
-                } else if last[key] == nil {
-                    last[key] = since
                 }
             }
         }
@@ -98,6 +97,26 @@ public enum Reminders {
             }
         }
         return last
+    }
+}
+
+public struct NotificationAlert: Equatable, Sendable {
+    public let sourceID: UUID
+    public let alertID: String
+    public let name: String
+
+    public init(sourceID: UUID, alertID: String, name: String) {
+        self.sourceID = sourceID
+        self.alertID = alertID
+        self.name = name
+    }
+
+    public var payload: [String: String] { ["source": sourceID.uuidString, "alert": alertID, "name": name] }
+
+    public init?(payload: [String: String]) {
+        guard let source = payload["source"].flatMap(UUID.init(uuidString:)),
+              let alert = payload["alert"], let name = payload["name"] else { return nil }
+        self.init(sourceID: source, alertID: alert, name: name)
     }
 }
 
@@ -122,21 +141,31 @@ public struct AppState: Codable, Equatable, Sendable {
 /// down is reported back.
 public struct OutageTracker: Sendable {
     public static let threshold = 2
-    private var streaks: [UUID: Int] = [:]
+    private struct Failure: Sendable {
+        var first: Date
+        var count = 0
+    }
+
+    private var failures: [UUID: Failure] = [:]
     private var reported: Set<UUID> = []
 
     public init() {}
 
     /// Call with the sources checked in this round, after merging.
-    public mutating func update(_ checked: [SourceSnapshot]) -> (down: [SourceSnapshot], up: [SourceSnapshot]) {
+    public mutating func update(_ checked: [SourceSnapshot], now: Date,
+                                minimumSpan: (UUID) -> TimeInterval = { _ in 30 },
+                                canReport: (UUID) -> Bool = { _ in true }) -> (down: [SourceSnapshot], up: [SourceSnapshot]) {
         var down: [SourceSnapshot] = [], up: [SourceSnapshot] = []
         for source in checked {
             if source.isOffline {
-                let streak = (streaks[source.id] ?? 0) + 1
-                streaks[source.id] = streak
-                if streak >= Self.threshold, reported.insert(source.id).inserted { down.append(source) }
+                let failure = failures[source.id, default: Failure(first: now)]
+                failures[source.id] = Failure(first: failure.first, count: failure.count + 1)
+                if failure.count + 1 >= Self.threshold, now.timeIntervalSince(failure.first) >= minimumSpan(source.id),
+                   canReport(source.id), reported.insert(source.id).inserted {
+                    down.append(source)
+                }
             } else {
-                streaks[source.id] = 0
+                failures[source.id] = nil
                 if reported.remove(source.id) != nil { up.append(source) }
             }
         }
@@ -145,7 +174,7 @@ public struct OutageTracker: Sendable {
 
     /// Forgets a source that was removed or switched off, so it isn't reported back later.
     public mutating func forget(_ id: UUID) {
-        streaks[id] = nil
+        failures[id] = nil
         reported.remove(id)
     }
 }

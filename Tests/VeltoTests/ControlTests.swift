@@ -167,3 +167,17 @@ import Testing
         #expect(imported.first?.probes.isEmpty == true && imported.first?.url == "https://prom.example.com", "imports are normalized")
     }
 }
+
+extension ControlTests {
+    @Test("#62: snooze and silence selector forms are mutually exclusive")
+    func selectors() {
+        #expect(Control.selectorError(positional: true, target: false, all: true) != nil)
+        #expect(Control.selectorError(positional: true, target: false, match: true) != nil)
+        #expect(Control.selectorError(positional: false, target: false, all: true, match: true) != nil)
+        #expect(Control.selectorError(positional: false, target: true, match: true) != nil)
+        #expect(Control.selectorError(positional: false, target: false, byName: true, match: true) != nil)
+        #expect(Control.selectorError(positional: true, target: true) == nil)
+        #expect(Control.selectorError(positional: false, target: false, all: true) == nil)
+        #expect(Control.selectorError(positional: false, target: false, match: true) == nil)
+    }
+}

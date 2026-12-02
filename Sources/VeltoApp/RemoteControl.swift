@@ -65,12 +65,23 @@ final class RemoteControl {
             return "Snoozed \(alert.name)\(byName ? " (every alert with this name)" : "") until \(Format.until(until))"
         case let .snoozeMatching(sourceID, matchers, until, untilResolved):
             _ = try source(sourceID)
+            let matchExists = monitor.snapshot.sources.first { $0.id == sourceID }?.alerts.contains(where: matchers.matches) == true
+            guard Snooze.hasRequiredMatch(untilResolved: untilResolved, matchExists: matchExists) else {
+                throw ControlError("No firing alert matches this until-resolved snooze")
+            }
             monitor.snooze(matchers: matchers, in: sourceID, until: until, untilResolved: untilResolved)
             return "Snoozed \(matchers.text) " + (untilResolved ? "until resolved" : "until \(Format.until(until))")
         case let .snoozeAll(sourceID, until):
-            let firing = monitor.snapshot.sources.filter { sourceID == nil || $0.id == sourceID }.flatMap { $0.firing() }.count
+            let sources = monitor.snapshot.sources.filter { sourceID == nil || $0.id == sourceID }
+            let firing = sources.flatMap { $0.firing() }.count
+            if firing == 0 {
+                let breaches = sources.flatMap(\.breaches).count
+                if breaches == 1 { return "1 check is in breach and cannot be snoozed" }
+                if breaches > 1 { return "\(breaches) checks are in breach and cannot be snoozed" }
+                return "Nothing is firing"
+            }
             monitor.snoozeAll(in: sourceID, until: until)
-            return firing == 0 ? "Nothing is firing" : "Snoozed \(Format.count(firing, "alert")) until \(Format.until(until))"
+            return "Snoozed \(Format.count(firing, "alert")) until \(Format.until(until))"
         case .unsnooze(let ids):
             let before = monitor.config.mutes.count
             monitor.removeMutes(ids.map(Set.init))

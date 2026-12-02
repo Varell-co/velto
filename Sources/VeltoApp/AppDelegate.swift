@@ -92,13 +92,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         monitor.onResolvedAlerts = { [weak self] alerts in self?.notifier.postResolved(alerts) }
         monitor.onEndedAlerts = { [weak self] alerts in self?.notifier.withdraw(alerts) }
         monitor.onReminders = { [weak self] alerts in self?.notifier.postReminders(alerts) }
-        monitor.onOutages = { [weak self] down, up in self?.notifier.postOutages(down: down, up: up) }
+        monitor.onOutages = { [weak self] down, up, withdraw in self?.notifier.postOutages(down: down, up: up, withdraw: withdraw) }
+        monitor.onEscalatedAlerts = { [weak self] alerts in self?.notifier.postFiringIndividually(alerts) }
         monitor.onInfrastructureEvents = { [weak self] events in self?.eventRouter.receive(events) }
         eventRouter.isCurrent = { [weak self] event, now in self?.monitor.isCurrent(event, at: now) == true }
         notifier.config = { [weak self] in self?.monitor.config ?? Config() }
         notifier.onOpen = { [weak self] id in self?.showMenu(on: .source(id)) }
         notifier.onPause = { [weak self] until in self?.monitor.pauseNotifications(until: until) }
-        notifier.onSnoozeAll = { [weak self] until in self?.monitor.snoozeAll(until: until) }
+        notifier.onSnoozeAll = { [weak self] items, until in self?.monitor.snoozeBatch(items, until: until) }
         notifier.onSnooze = { [weak self] sourceID, alertID, name, until in
             guard let self else { return }
             let alert = monitor.snapshot.sources.first { $0.id == sourceID }?.alerts.first { $0.id == alertID }
@@ -192,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         header.isEnabled = false
         menu.addItem(.separator())
         menu.addItem(withTitle: "Check Now", action: #selector(checkNow), keyEquivalent: "r").target = self
-        if status.firing > 0 {
+        if !monitor.snapshot.firing().isEmpty {
             menu.addItem(withTitle: "Snooze All Firing for 1 Hour", action: #selector(snoozeAllFiring), keyEquivalent: "").target = self
         }
         menu.addItem(pauseMenuItem())

@@ -44,8 +44,8 @@ public struct Healthchecks: Integration {
         let checks: [Item]
     }
 
-    /// The summary is written at parse time ("No ping since 14:02") because snapshots store text.
-    public static func parse(_ data: Data) throws -> [Alert] {
+    /// Snapshots store the time since the last ping as of this check.
+    public static func parse(_ data: Data, now: Date = Date()) throws -> [Alert] {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else { throw FetchError.unexpectedResponse }
         return response.checks.compactMap { item -> Alert? in
             let severity: Severity
@@ -55,7 +55,7 @@ public struct Healthchecks: Integration {
             default: return nil
             }
             let tags = item.tags?.trimmingCharacters(in: .whitespaces)
-            let summary = item.last_ping.flatMap(AlertParser.parseDate).map { "No ping since " + Format.clock($0) } ?? "Never pinged"
+            let summary = item.last_ping.flatMap(AlertParser.parseDate).map { "Last ping " + Format.ago($0, now: now) } ?? "Never pinged"
             let id = item.unique_key ?? item.uuid ?? item.slug ?? item.name
             return Alert(id: "hc:\(id)", name: item.name, severity: severity, severityLabel: item.status,
                          target: tags.flatMap { $0.isEmpty ? nil : $0 }, summary: summary,

@@ -15,6 +15,11 @@ func ok(_ source: Source, _ alerts: [Alert] = []) -> SourceSnapshot {
 func failed(_ source: Source, _ alerts: [Alert] = []) -> SourceSnapshot {
     SourceSnapshot(source: source, alerts: alerts, error: "Timed out after 10s", lastAttempt: now.addingTimeInterval(-10))
 }
+func paused(_ source: Source, _ alerts: [Alert] = [], reason: String = "VPN required") -> SourceSnapshot {
+    var paused = ok(source, alerts)
+    paused.pausedReason = reason
+    return paused
+}
 let critical = Alert(id: "1", name: "HighMemoryUsage", severity: .critical, target: "api-server-01", activeAt: now.addingTimeInterval(-23 * 60))
 let warning = Alert(id: "2", name: "DiskSpaceLow", severity: .warning, target: "postgres-02", activeAt: now.addingTimeInterval(-8 * 60))
 

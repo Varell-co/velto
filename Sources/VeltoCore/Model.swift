@@ -621,6 +621,8 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
     /// On a failed check this keeps the last good list: still the best information there is, and the
     /// error makes it clear it is cached.
     public var alerts: [Alert]
+    /// Suppressed upstream and hidden from the firing list.
+    public var suppressedAlerts: [Alert] = []
     public var error: String?
     public var lastAttempt: Date?
     public var lastSuccess: Date?
@@ -650,6 +652,7 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         kind = c.lenient(SourceKind.self, forKey: .kind) ?? .prometheus
         alerts = c.lossy(Alert.self, forKey: .alerts) ?? []
+        suppressedAlerts = c.lossy(Alert.self, forKey: .suppressedAlerts) ?? []
         error = try c.decodeIfPresent(String.self, forKey: .error)
         lastAttempt = try c.decodeIfPresent(Date.self, forKey: .lastAttempt)
         lastSuccess = try c.decodeIfPresent(Date.self, forKey: .lastSuccess)
@@ -721,8 +724,11 @@ public struct Snapshot: Codable, Equatable, Sendable {
     public var refreshSeconds: Int
     public var sources: [SourceSnapshot]
 
-    public init(checkedAt: Date? = nil, refreshSeconds: Int = 30, sources: [SourceSnapshot] = []) {
+    public var disabledSources: Int
+
+    public init(checkedAt: Date? = nil, refreshSeconds: Int = 30, sources: [SourceSnapshot] = [], disabledSources: Int = 0) {
         self.checkedAt = checkedAt; self.refreshSeconds = refreshSeconds; self.sources = sources
+        self.disabledSources = disabledSources
     }
 
     public init(from decoder: Decoder) throws {
@@ -731,6 +737,7 @@ public struct Snapshot: Codable, Equatable, Sendable {
         checkedAt = c.lenient(Date.self, forKey: .checkedAt)
         refreshSeconds = c.lenient(Int.self, forKey: .refreshSeconds) ?? 30
         sources = c.lossy(SourceSnapshot.self, forKey: .sources) ?? []
+        disabledSources = c.lenient(Int.self, forKey: .disabledSources) ?? 0
     }
 
     /// Three missed checks, or 2 minutes for fast intervals: one slow poll is not "stale".
