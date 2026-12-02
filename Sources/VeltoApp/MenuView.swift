@@ -141,44 +141,53 @@ struct MenuView: View {
             Divider().padding(.horizontal, 6).padding(.vertical, 6)
 
             if hasSources {
-                ForEach(monitor.snapshot.sources) { source in
-                    let link = monitor.config.sources.first { $0.id == source.id }.flatMap { URL(string: $0.linkURL) }.flatMap { $0.scheme == nil ? nil : $0 }
-                    HoverRow(action: { router.go(.source(source.id)) }) {
-                        HStack(spacing: 10) {
-                            if source.isPaused {
-                                Circle().strokeBorder(Theme.neutral, lineWidth: 1.5).frame(width: 9, height: 9)
-                                    .frame(width: 18).accessibilityHidden(true)
-                            } else {
-                                // In an 18 pt column, like the action rows' symbols, so every title starts on one edge.
-                                StatusDot(color: color(for: source, now: now), size: 9).frame(width: 18)
-                            }
-                            Text(source.name).font(.system(size: 13.5)).lineLimit(1)
-                            Spacer(minLength: 8)
-                            if let trailing = trailing(for: source, now: now) {
-                                Text(trailing).font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit()
-                            }
-                            Chevron()
-                        }
+                ForEach(Grouping.sourceSections(monitor.snapshot.sources, config: monitor.config.sources)) { section in
+                    if let title = section.title {
+                        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.top, 6)
+                            .accessibilityAddTraits(.isHeader)
                     }
-                    .contextMenu {
-                        Button("Edit Source…") { actions.edit(source.id) }
-                        if let link { Button("Open Dashboard") { actions.open(link) } }
-                        if !source.firing(now: now).isEmpty {
-                            Menu("Snooze All in \(source.name)") {
-                                ForEach(Snooze.presets(), id: \.label) { preset in
-                                    Button(preset.label) { monitor.snoozeAll(in: source.id, until: liveDeadline(preset)) }
-                                }
-                            }
-                        }
-                        Divider()
-                        Button("Turn Off Source") { monitor.setEnabled(false, source: source.id) }
-                    }
+                    ForEach(section.sources) { source in sourceRow(source, now: now) }
                 }
             } else if status.health == .off {
                 MenuRow(symbol: "pause.circle", title: "All Sources Are Off") { actions.window(.sources) }
             } else {
                 MenuRow(symbol: "plus.circle", title: "Add a Source…") { actions.settings(true) }
             }
+        }
+    }
+
+    private func sourceRow(_ source: SourceSnapshot, now: Date) -> some View {
+        let link = monitor.config.sources.first { $0.id == source.id }.flatMap { URL(string: $0.linkURL) }.flatMap { $0.scheme == nil ? nil : $0 }
+        return HoverRow(action: { router.go(.source(source.id)) }) {
+            HStack(spacing: 10) {
+                if source.isPaused {
+                    Circle().strokeBorder(Theme.neutral, lineWidth: 1.5).frame(width: 9, height: 9)
+                        .frame(width: 18).accessibilityHidden(true)
+                } else {
+                    // In an 18 pt column, like the action rows' symbols, so every title starts on one edge.
+                    StatusDot(color: color(for: source, now: now), size: 9).frame(width: 18)
+                }
+                Text(source.name).font(.system(size: 13.5)).lineLimit(1)
+                Spacer(minLength: 8)
+                if let trailing = trailing(for: source, now: now) {
+                    Text(trailing).font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Chevron()
+            }
+        }
+        .contextMenu {
+            Button("Edit Source…") { actions.edit(source.id) }
+            if let link { Button("Open Dashboard") { actions.open(link) } }
+            if !source.firing(now: now).isEmpty {
+                Menu("Snooze All in \(source.name)") {
+                    ForEach(Snooze.presets(), id: \.label) { preset in
+                        Button(preset.label) { monitor.snoozeAll(in: source.id, until: liveDeadline(preset)) }
+                    }
+                }
+            }
+            Divider()
+            Button("Turn Off Source") { monitor.setEnabled(false, source: source.id) }
         }
     }
 
@@ -462,6 +471,10 @@ private struct AlertRow: View {
                     }
                     if alert.isNew(now: now) && !snoozed { NewChip() }
                     if snoozed { Image(systemName: "moon.zzz").font(.system(size: 11)).foregroundStyle(.secondary) }
+                    else if alert.severity == .paused {
+                        Image(systemName: "pause.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.color(for: .paused))
+                            .accessibilityLabel("Paused")
+                    }
                     else if alert.severity != .none {
                         Text(alert.severity.label).font(.system(size: 11.5)).foregroundStyle(Theme.color(for: alert.severity))
                     }

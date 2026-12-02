@@ -7,6 +7,39 @@ import Testing
     let unlabeled = Alert(id: "4", name: "Unlabeled", severity: .none)
     let warnCheck = Check(id: "w", name: "Queue depth", value: 80, display: "80", state: .warn)
 
+    @Test("Paused command items show and count only without a severity minimum") func pausedItems() throws {
+        let parsed = try Command.parse(#"[{"name":"On hold","severity":"paused"}]"#)
+        let item = try #require(parsed.alerts.first)
+        #expect(item.severity == .paused && item.severity > .warning)
+        var source = Source(name: "Tickets", kind: .command)
+        let all = ok(source, parsed.alerts)
+        #expect(all.countedAlerts(now: now) == [item])
+        for minimum in [Severity.critical, .warning, .info, .paused] {
+            source.menuBarMinSeverity = minimum
+            #expect(ok(source, parsed.alerts).countedAlerts(now: now).isEmpty)
+        }
+    }
+
+    @Test("Grouped alerts use the most distinct label and prefer instance in a tie") func distinguishingTargets() {
+        var alerts = ["1", "2", "3"].map {
+            Alert(id: $0, name: "Low disk", severity: .warning, target: "same",
+                  labels: ["instance": "vm-" + $0, "host": "host-" + $0, "node": "same"])
+        }
+        #expect(Grouping.group(alerts).first?.targets == ["vm-1", "vm-2", "vm-3"])
+        alerts[2].labels["instance"] = "vm-1"
+        #expect(Grouping.group(alerts).first?.targets == ["host-1", "host-2", "host-3"])
+    }
+
+    @Test("Named source groups keep original order with no group for blank names") func sourceGroups() throws {
+        let sources = [Source(name: "One", group: "Queue"), Source(name: "Two", group: " "),
+                       Source(name: "Three", group: "Queue"), Source(name: "Four", group: "Other")]
+        let sections = Grouping.sourceSections(sources.map { SourceSnapshot(source: $0) }, config: sources)
+        #expect(sections.map(\.title) == ["Queue", nil, "Other"])
+        #expect(sections.map { $0.sources.map(\.name) } == [["One", "Three"], ["Two"], ["Four"]])
+        let old = try Store.decoder.decode(Source.self, from: Data(#"{"name":"Old"}"#.utf8))
+        #expect(old.group.isEmpty)
+    }
+
     @Test("A source left out of the menu bar is listed but not counted") func excluded() throws {
         var quiet = lab; quiet.countInMenuBar = false
         let snap = snapshot([ok(prod, [warning]), ok(quiet, [critical]).with(checks: [warnCheck])])

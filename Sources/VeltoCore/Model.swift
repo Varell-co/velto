@@ -28,6 +28,8 @@ public enum AuthMethod: String, Codable, CaseIterable, Sendable {
 public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var name: String
+    /// Optional heading for related sources in the menu.
+    public var group: String
     public var kind: SourceKind
     public var url: String
     /// Tenant for Mimir, Alertmanager and Loki, or organization ID for Grafana Alerting.
@@ -85,7 +87,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
                 repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all, notifyCheckBreaches: Bool = false,
                 planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil, command: String = "",
                 countInMenuBar: Bool = true, menuBarMinSeverity: Severity? = nil,
-                exploreURL: String = "", exploreDatasource: String = "", generatorBaseURL: String = "") {
+                exploreURL: String = "", exploreDatasource: String = "", generatorBaseURL: String = "", group: String = "") {
         self.id = id; self.name = name; self.kind = kind; self.url = url; self.orgID = orgID; self.auth = auth
         self.datasourceUID = datasourceUID
         self.username = username; self.tokenCommand = tokenCommand; self.skipTLSVerify = skipTLSVerify; self.linkURL = linkURL
@@ -107,6 +109,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         self.exploreURL = exploreURL
         self.exploreDatasource = exploreDatasource
         self.generatorBaseURL = generatorBaseURL
+        self.group = group
     }
 
     // Every field but id is optional on disk, so a hand-edited or older config still loads.
@@ -143,6 +146,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         exploreURL = try c.decodeIfPresent(String.self, forKey: .exploreURL) ?? ""
         exploreDatasource = try c.decodeIfPresent(String.self, forKey: .exploreDatasource) ?? ""
         generatorBaseURL = try c.decodeIfPresent(String.self, forKey: .generatorBaseURL) ?? ""
+        group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
     }
 
     public var displayName: String { name.isEmpty ? (URL(string: url)?.host ?? (kind.needsURL ? "Untitled" : kind.label)) : name }
@@ -416,7 +420,7 @@ public struct QuietHours: Codable, Equatable, Sendable {
 }
 
 public enum Severity: String, Codable, Comparable, CaseIterable, Sendable {
-    case critical, warning, info, none
+    case critical, warning, info, paused, none
 
     /// Maps the many spellings seen in the wild ("page", "P1", "SEV2", "high", "3 - Moderate") onto four levels.
     public init(label: String?) {
@@ -724,7 +728,7 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
     /// alert without a severity always counts: unknown is worth a look.
     func meetsMenuBarMinimum(_ severity: Severity) -> Bool {
         guard let minimum = menuBarMinSeverity, minimum != .none, severity != .none else { return true }
-        return severity <= minimum
+        return severity != .paused && severity <= minimum
     }
 
     /// The firing alerts that count toward the menu bar and status lines: none when the source is left out,

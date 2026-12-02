@@ -231,6 +231,9 @@ struct SourceEditor: View {
             }
 
             GlassSection(title: "Menu bar", footer: "What this source adds to the menu bar count, velto status and status lines. The menu always lists everything.") {
+                GlassRow(label: "Source group", detail: "Sources with the same group appear together in the menu.") {
+                    TextField("", text: $source.group, prompt: Text("Optional")).glassField().frame(width: 220)
+                }
                 GlassRow(label: "Count in menu bar") {
                     Toggle("", isOn: $source.countInMenuBar).toggleStyle(.switch).labelsHidden()
                 }

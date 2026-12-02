@@ -179,7 +179,9 @@ An alert Velto first saw in the last 10 minutes is marked **New**, in the menu, 
 
 Velto maps each alert's severity label onto critical, warning or info. `critical`, `page`, `high`, `major`, `disaster` and `urgent` are critical, as are levels 0 to 2 with or without a `P`, `S` or `SEV` prefix (`P1`, `S0`, `SEV2`). `warning`, `medium`, `minor` and level 3 are warnings; `info`, `low`, `debug` and levels 4 and 5 are info. Any other label counts as a warning.
 
-The menu and the window filter by severity and environment; the menu remembers its filter. A filter narrows the alert rows only: each source's line still counts all its firing and snoozed alerts. Same-name alerts in one source collapse into one row (`DiskSpaceLow ×3`) that expands on click. Grouping is display only: alerts with different labels stay separate alerts, so two incidents that share a name are never merged.
+The menu and the window filter by severity and environment; the menu remembers its filter. A filter narrows the alert rows only: each source's line still counts all its firing and snoozed alerts. Same-name alerts in one source collapse into one row (`DiskSpaceLow ×3`) that expands on click. The row shows the label with the most distinct values. Each alert keeps its own identity.
+
+Set **Menu bar → Source group** in each source editor to list related sources together under a heading. Pulse's `group` setting imports into this field. Command items with `"severity": "paused"` show a yellow pause icon and count toward the badge only when the source has no severity minimum.
 
 ## Snooze and quiet hours
 

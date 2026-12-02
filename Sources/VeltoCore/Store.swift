@@ -259,10 +259,11 @@ public struct PulseImport {
                 source.countInMenuBar = count
                 table.removeValue(forKey: "count_in_statusbar")
             }
+            source.group = table.removeValue(forKey: "group")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if let minimum = table["statusbar_min_severity"] {
                 if minimum.isEmpty {
                     table.removeValue(forKey: "statusbar_min_severity")
-                } else if let severity = Severity(rawValue: minimum), severity != .none {
+                } else if let severity = Severity(rawValue: minimum), severity != .none, severity != .paused {
                     source.menuBarMinSeverity = severity
                     table.removeValue(forKey: "statusbar_min_severity")
                 }

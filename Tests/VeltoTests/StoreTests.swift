@@ -221,6 +221,7 @@ extension VeltoHome {
             #expect(sources.map(\.kind) == [.prometheus, .alertmanager, .command, .command, .command, .command, .command])
             #expect(sources.map(\.enabled) == [true, false, false, false, false, false, false])
             #expect(sources.map(\.countInMenuBar) == [true, true, false, true, true, true, true])
+            #expect(sources[2].group == "Queues")
             #expect(sources.map(\.menuBarMinSeverity) == [nil, .warning, nil, .critical, nil, nil, nil])
             #expect(sources.dropFirst(2).map(\.command) == [
                 "~/.config/pulse/bin/tickets.sh", "incidents --count", "reviews --label \"#release\"",
@@ -239,7 +240,6 @@ extension VeltoHome {
                 "Work alerts: enable to run vpn state | grep -q Connected",
                 "Work alerts: collapse was not imported",
                 "Tickets: enable to run ~/.config/pulse/bin/tickets.sh",
-                "Tickets: group was not imported",
                 "Incidents: enable to run incidents --count",
                 "Reviews: enable to run reviews --label \"#release\"",
                 "Requests: enable to run requests --open",

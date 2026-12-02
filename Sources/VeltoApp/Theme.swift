@@ -26,7 +26,9 @@ enum Theme {
         }
     }
 
-    static func color(for severity: Severity) -> Color { color(for: severity.tone) }
+    static func color(for severity: Severity) -> Color {
+        severity == .paused ? Color(nsColor: .systemYellow) : color(for: severity.tone)
+    }
     static func color(for status: Status) -> Color { color(for: status.health.tone(worst: status.worst)) }
     static func color(for state: SourceState) -> Color { color(for: state.tone) }
 

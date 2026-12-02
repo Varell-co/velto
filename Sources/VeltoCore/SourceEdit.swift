@@ -23,6 +23,7 @@ extension Source {
         take(\.skipTLSVerify); take(\.linkURL); take(\.requires); take(\.queries); take(\.watchTargets); take(\.probes)
         take(\.thisMac); take(\.dockerContext); take(\.repos); take(\.enabled); take(\.notify); take(\.planLimit)
         take(\.notifyCheckBreaches)
+        take(\.group)
         take(\.refreshSeconds); take(\.command); take(\.countInMenuBar); take(\.menuBarMinSeverity)
         take(\.exploreURL); take(\.exploreDatasource); take(\.generatorBaseURL)
         return merged
@@ -42,6 +43,7 @@ extension Source {
             var s = source
             s.name = ""; s.linkURL = ""; s.requires = nil; s.enabled = true; s.notify = .all; s.refreshSeconds = nil
             s.notifyCheckBreaches = false
+            s.group = ""
             s.countInMenuBar = true; s.menuBarMinSeverity = nil
             s.exploreURL = ""; s.exploreDatasource = ""; s.generatorBaseURL = ""
             s.queries = []; s.watchTargets = false; s.thisMac = ThisMacSettings(); s.planLimit = PlanUsage.defaultLimit
@@ -94,6 +96,7 @@ extension Source {
         if kind.group != .ci { s.repos = [] }
         if !kind.usesPlanLimit { s.planLimit = PlanUsage.defaultLimit }
         s.refreshSeconds = s.refreshSeconds.map { max(5, $0) }
+        s.group = s.group.trimmingCharacters(in: .whitespacesAndNewlines)
         return s
     }
 

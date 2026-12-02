@@ -68,7 +68,7 @@ extension Config {
         if level == .off { return false }
         let labeled = alert.severity != .none
         if level == .critical, labeled, alert.severity != .critical { return false }
-        if labeled, alert.severity > notifyMinimum { return false }
+        if labeled, notifyMinimum != .none, alert.severity == .paused || alert.severity > notifyMinimum { return false }
         if mutes.contains(where: { $0.until > now && $0.matches(alert, in: sourceID) }) { return false }
         return quietHours?.allows(alert, at: now, calendar: calendar) ?? true
     }

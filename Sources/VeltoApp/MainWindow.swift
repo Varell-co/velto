@@ -849,9 +849,14 @@ private struct AlertListRow: View {
     var body: some View {
         let url = alert.safeURL ?? link
         let snoozed = alert.isSnoozed(now: now)
-        let tint = Glass.color(for: alert.severity)
+        let tint = alert.severity == .paused ? Theme.color(for: .paused) : Glass.color(for: alert.severity)
+        let icon = switch alert.severity {
+        case .paused: "pause.circle.fill"
+        case .warning, .info: "exclamationmark.circle.fill"
+        default: "exclamationmark.triangle.fill"
+        }
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: alert.severity == .warning || alert.severity == .info ? "exclamationmark.circle.fill" : "exclamationmark.triangle.fill")
+            Image(systemName: icon)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: 26, height: 26)

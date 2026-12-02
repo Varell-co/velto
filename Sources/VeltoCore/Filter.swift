@@ -48,10 +48,47 @@ public struct AlertGroup: Identifiable, Sendable {
     public init(id: String, name: String, alerts: [Alert]) { self.id = id; self.name = name; self.alerts = alerts }
 
     public var worst: Severity { alerts.map(\.severity).min() ?? .none }
-    public var targets: [String] { alerts.compactMap(\.target) }
+    public var targets: [String] {
+        let preferred = ["instance", "host", "pod", "node", "job_name", "container", "datastore", "pool", "job"]
+        var values: [String: Set<String>] = [:]
+        for alert in alerts {
+            for (key, value) in alert.labels where !value.isEmpty { values[key, default: []].insert(value) }
+        }
+        let keys = preferred + values.keys.filter { !preferred.contains($0) }.sorted()
+        let fallback = alerts.compactMap(\.target)
+        let minimum = max(1, Set(fallback).count - 1)
+        let label = keys.reduce(nil as String?) { best, key in
+            let count = values[key]?.count ?? 0
+            return count > (best.flatMap { values[$0]?.count } ?? minimum) ? key : best
+        }
+        guard let label else { return fallback }
+        return alerts.compactMap { $0.labels[label]?.nonEmpty ?? $0.target }
+    }
 }
 
 public enum Grouping {
+    public struct SourceSection: Identifiable {
+        public let id: UUID
+        public let title: String?
+        public var sources: [SourceSnapshot]
+    }
+
+    public static func sourceSections(_ snapshots: [SourceSnapshot], config: [Source]) -> [SourceSection] {
+        let groups = Dictionary(config.map { ($0.id, $0.group.trimmingCharacters(in: .whitespacesAndNewlines)) },
+                                uniquingKeysWith: { first, _ in first })
+        var sectionByTitle: [String: Int] = [:]
+        var sections: [SourceSection] = []
+        for source in snapshots {
+            let title = groups[source.id]?.nonEmpty
+            if let title, let index = sectionByTitle[title] {
+                sections[index].sources.append(source)
+            } else {
+                if let title { sectionByTitle[title] = sections.count }
+                sections.append(SourceSection(id: source.id, title: title, sources: [source]))
+            }
+        }
+        return sections
+    }
     public static func filtered(_ source: SourceSnapshot, by filter: AlertFilter) -> [AlertGroup] {
         group(source.alerts.filter(filter.matches), scope: source.id.uuidString)
     }

@@ -77,7 +77,7 @@ public enum Render {
             out += "\n"
             for row in grouped ? Grouping.group(alerts) : alerts.map({ AlertGroup(id: $0.id, name: $0.name, alerts: [$0]) }) {
                 if row.alerts.count > 1 {
-                    out += "    " + style.severity(row.worst, "●") + " " + pad("\(row.name) ×\(row.alerts.count)") + "  "
+                    out += "    " + style.severity(row.worst, row.worst == .paused ? "Ⅱ" : "●") + " " + pad("\(row.name) ×\(row.alerts.count)") + "  "
                         + style.muted(row.targets.joined(separator: ", ")) + "\n"
                     continue
                 }
@@ -88,7 +88,7 @@ public enum Render {
                 }
                 let place = [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }, alert.owner, alert.environment]
                     .compactMap { $0 }.joined(separator: " · ")
-                out += "    " + style.severity(alert.severity, "●") + " " + pad(alert.name) + "  " + style.muted(place)
+                out += "    " + style.severity(alert.severity, alert.severity == .paused ? "Ⅱ" : "●") + " " + pad(alert.name) + "  " + style.muted(place)
                     + (alert.isNew(now: now) ? "  " + style.info("new") : "")
                     + (alert.flapCount.map { "  " + style.warning("⟳ \($0)× in 1h") } ?? "") + "\n"
                 if alert.opensInExplore, let explore = alert.safeURL { out += "      " + style.muted("explore: \(explore.absoluteString)") + "\n" }
@@ -241,7 +241,12 @@ public enum Render {
                     lines.append("◌ \(clean(alert.name))  snoozed until \(Format.until(until, now: now)) | color=gray trim=false")
                     continue
                 }
-                let color = switch alert.severity { case .critical: "#E66A56"; case .warning: "#E8AD61"; default: "#78A6D8" }
+                let color = switch alert.severity {
+                case .critical: "#E66A56"
+                case .warning: "#E8AD61"
+                case .paused: "#E8C661"
+                default: "#78A6D8"
+                }
                 let place = [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }].compactMap { $0 }.joined(separator: " · ")
                 var line = "● \(clean(alert.name))  \(clean(place)) | color=\(color) trim=false"
                 // Only a checked http(s) URL: anything else could smuggle in `bash=` or a file link.

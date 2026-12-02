@@ -81,10 +81,11 @@ public struct Command: Integration {
                 return link
             }
             let severityLabel = string("severity")
+            let severity = severityLabel?.lowercased() == "paused" ? Severity.paused : Severity(label: severityLabel)
             let key = url ?? title
             seen[key, default: 0] += 1
             let id = "command:" + key + (seen[key]! > 1 ? "#\(seen[key]!)" : "")
-            return Alert(id: id, name: title, severity: Severity(label: severityLabel), severityLabel: severityLabel,
+            return Alert(id: id, name: title, severity: severity, severityLabel: severityLabel,
                          target: string("status"), url: url)
         }
     }

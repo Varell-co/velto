@@ -148,7 +148,7 @@ extension Severity {
     public var tone: Tone {
         switch self {
         case .critical, .none: .critical
-        case .warning: .warning
+        case .warning, .paused: .warning
         case .info: .info
         }
     }
