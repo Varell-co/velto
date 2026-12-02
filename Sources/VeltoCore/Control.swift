@@ -46,6 +46,9 @@ public enum Control {
         case preference(Preference, Bool)
         /// Opens the main window on a page: overview, alerts, sources or settings.
         case show(pane: String?)
+        /// Checks every active source. Answered once a full check that started after the request is saved,
+        /// not when a check already running finishes.
+        case refresh
     }
 
     public struct Request: Codable, Sendable {
@@ -116,6 +119,20 @@ public enum Parse {
         return QuietHours(start: start, end: end)
     }
 
+    /// Command-line arguments with `--name=value` split into `--name` `value`, so every option also takes
+    /// the `=` spelling. Anything else is left as it is.
+    public static func arguments(_ args: [String]) -> [String] {
+        args.flatMap { arg -> [String] in
+            guard arg.hasPrefix("--"), let equals = arg.firstIndex(of: "="), equals > arg.index(arg.startIndex, offsetBy: 2) else { return [arg] }
+            return [String(arg[..<equals]), String(arg[arg.index(after: equals)...])]
+        }
+    }
+
+    /// The error for arguments a command did not consume, such as a typo like `--sevrity`; nil when none are left.
+    public static func unexpected(_ args: [String]) -> String? {
+        args.first.map { "unexpected argument \"\($0)\"" }
+    }
+
     /// `on`, `off`, `true`, `false`, `yes`, `no`, `1`, `0`.
     public static func bool(_ text: String) -> Bool? {
         switch text.lowercased() {
@@ -171,5 +188,31 @@ extension LabelMatcher {
         guard !name.isEmpty else { return nil }
         self.init(name, op, value)
         guard isValid else { return nil }
+    }
+}
+
+/// The secret prompt of `velto source secret`. Not getpass(3): it silently cuts input at 128 characters,
+/// shorter than many tokens.
+public enum SecretInput {
+    /// One line from `fd` with no length limit: up to a newline, a carriage return or EOF, without the line
+    /// end. The prompt turns the terminal's line editing off (it caps a line at 1024 bytes), so Backspace and
+    /// Ctrl-U are handled here. Nil on EOF or Ctrl-D before any input.
+    public static func readLine(_ fd: Int32) -> String? {
+        var bytes: [UInt8] = []
+        var byte: UInt8 = 0
+        while true {
+            let count = read(fd, &byte, 1)
+            if count < 0, errno == EINTR { continue }
+            guard count >= 0 else { return nil }
+            if count == 0 { return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self) }
+            switch byte {
+            case 0x0A, 0x0D: return String(decoding: bytes, as: UTF8.self)
+            // Backspace: the last character, with every byte of it.
+            case 0x7F, 0x08: while let last = bytes.popLast(), last & 0xC0 == 0x80 {}
+            case 0x15: bytes.removeAll()
+            case 0x04: return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
+            default: bytes.append(byte)
+            }
+        }
     }
 }

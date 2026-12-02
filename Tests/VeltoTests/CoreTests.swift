@@ -169,12 +169,25 @@ import Testing
 
         #expect(Render.starship(snapshot([ok(prod)]), now: now) == "", "starship hides when healthy")
         #expect(Render.plain(snap, now: now) == "2", "plain count")
+        #expect(Render.plain(nil, now: now) == "?", "plain without a snapshot is not 0")
+        #expect(Render.plain(snapshot([ok(prod)], checked: -600), now: now) == "?", "plain stale is not 0")
+        #expect(Render.plain(snapshot([failed(prod)]), now: now) == "?", "plain offline is not 0")
+        #expect(Render.plain(snapshot([ok(prod), failed(lab)]), now: now) == "?", "plain partly offline with nothing firing is not 0")
+        #expect(Render.plain(snapshot([ok(prod)]), now: now) == "0", "plain healthy and verified is 0")
+        #expect(Status(snapshot: snapshot([ok(prod)]), now: now).exitCode == 0, "exit 0 when healthy")
+        #expect(Status(snapshot: snap, now: now).exitCode == 1, "exit 1 when firing")
+        #expect(Status(snapshot: snapshot([failed(prod)]), now: now).exitCode == 2, "exit 2 when offline")
+        #expect(Status(snapshot: nil, now: now).exitCode == 3 && Status(snapshot: snapshot([ok(prod)], checked: -600), now: now).exitCode == 3, "exit 3 when unknown")
 
         let waybar = try JSONSerialization.jsonObject(with: Data(Render.waybar(snap, now: now).utf8)) as? [String: String]
         #expect(waybar?["class"] == "partial" && waybar?["text"] == "2!", "waybar json")
 
         let xbar = Render.xbar(snapshot([ok(prod, [Alert(id: "x", name: "A|B", severity: .info, url: "https://x")])]), cli: "/bin/velto", now: now)
-        #expect(xbar.hasPrefix("1 | sfimage=flame\n---\n1 firing"), "xbar title")
+        #expect(xbar.hasPrefix("1\n---\n1 firing") && !xbar.contains("sfimage"), "xbar title without SwiftBar-only parameters")
+        #expect(Render.xbar(snapshot([ok(prod)]), cli: "/bin/velto", now: now).hasPrefix("✓\n---\n"), "xbar healthy title is not empty")
+        let swiftbar = Render.swiftbar(snapshot([ok(prod, [critical])]), cli: "/bin/velto", now: now)
+        #expect(swiftbar.hasPrefix("1 | sfimage=flame\n---\n1 firing"), "swiftbar keeps the symbol")
+        #expect(Render.xbar(snapshot([ok(prod)]), cli: "/A B/velto", now: now).contains(#"Refresh now | bash="/A B/velto" param1=refresh"#), "cli path quoted")
         #expect(xbar.contains("● A¦B") && xbar.contains("href=https://x"), "xbar escapes pipes and links rows")
 
         let json = try JSONSerialization.jsonObject(with: Data(Render.json(snap, now: now).utf8)) as? [String: Any]
@@ -361,6 +374,25 @@ extension CoreTests {
         var empty = Source(kind: .prometheus)
         empty.kind = .pagerduty
         #expect(empty.switchingKind(from: .prometheus).url == "https://api.pagerduty.com", "empty URL gets the new default")
+    }
+
+    @Test("#68: --remove-repo matches the repo path, with or without a branch") func removeRepo() {
+        let repos = ["owner/repo", "owner/other@release", "Owner/Third@main", "owner/third@dev"]
+        func removing(_ argument: String) -> [String] { repos.filter { !CIRepo.matches($0, removing: argument) } }
+        #expect(removing("owner/other") == ["owner/repo", "Owner/Third@main", "owner/third@dev"], "a branch entry goes with its repo")
+        #expect(removing("owner/third@dev") == ["owner/repo", "owner/other@release", "Owner/Third@main"], "a branch narrows to that entry")
+        #expect(removing("OWNER/THIRD") == ["owner/repo", "owner/other@release"], "case doesn't matter, every branch goes")
+        #expect(removing("owner/typo") == repos, "a typo removes nothing")
+        #expect(removing("owner/other@main") == repos, "another branch removes nothing")
+    }
+
+    @Test("#96: a test result only belongs to the values it ran with") func testIsCurrent() {
+        let tested = Source(name: "Prod", kind: .prometheus, url: "https://prom.example.com", auth: .bearer)
+        #expect(Source.isCurrent(tested, secret: "a", tested, secret: "a"), "nothing changed")
+        var moved = tested
+        moved.url = "https://prom2.example.com"
+        #expect(!Source.isCurrent(tested, secret: "a", moved, secret: "a"), "URL edited while the test ran")
+        #expect(!Source.isCurrent(tested, secret: "a", tested, secret: "b"), "secret edited while the test ran")
     }
 
     @Test("#22: one source state for every surface") func sourceState() {

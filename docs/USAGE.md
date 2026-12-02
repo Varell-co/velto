@@ -287,11 +287,24 @@ velto statusline --then 'CMD'     # Claude Code status line: save plan limits, t
 velto doctor                      # paths, sources and their last errors
 ```
 
-`--json` and `--no-color` work where they make sense; `NO_COLOR` is honored.
+`--json` and `--no-color` work where they make sense (`velto status --json` is `--format json`). `NO_COLOR` is honored. Options also take the `--name=value` spelling. Read commands reject unexpected arguments. `velto alerts` and `velto history` exit 1 for an unknown `--source`. History accepts a source name or unique ID prefix and follows renames. For a removed source, use its name from the history.
+
+`velto status --format plain` prints the firing count or `?` when no count can be confirmed. When some sources are offline, it still shows a positive firing count from available sources. The default, `plain` and `json` formats use these exit codes.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Healthy |
+| 1 | Firing or partly offline |
+| 2 | Offline |
+| 3 | Unavailable, unconfigured, all sources off, loading, stale, unverified or paused |
+
+The `starship`, `waybar`, `xbar` and `swiftbar` formats keep exit code 0 for status-bar plugins. `velto refresh` waits up to 45 seconds for the app to finish a fresh check and save its results. It exits 1 if that fails. Rate-limited sources keep their retry deadline.
 
 ### Changing things from the terminal
 
 Use `velto` to manage sources, snoozes, silences, and settings. The CLI sends changes to the app and starts it in the background if needed. Manage routing rules and destinations in the Mac app. The app stores source and webhook secrets in Keychain.
+
+`--remove-repo OWNER/REPO` removes every watched branch for that repo. Add `@BRANCH` to remove one branch. The command exits 1 when the repo or branch is absent.
 
 ```bash
 velto snooze DiskSpaceLow --for 4h            # every alert with this name in its source
@@ -360,12 +373,15 @@ The segment is empty when everything is healthy, so it disappears.
 
 ### xbar or SwiftBar
 
-Save as `velto.1m.sh` in your plugin folder and make it executable:
+Save as `velto.1m.sh` in your plugin folder and make it executable. xbar and SwiftBar run plugins without your shell's `PATH`, so the script adds both Homebrew prefixes (Apple silicon and Intel):
 
 ```bash
 #!/bin/bash
-exec /opt/homebrew/bin/velto status --format xbar
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+exec "$(command -v velto)" status --format xbar
 ```
+
+For SwiftBar, use `--format swiftbar` instead: the same menu with an SF Symbol next to the count. xbar rejects the symbol parameter, so `--format xbar` shows text only (`✓` when everything is healthy).
 
 ### Waybar
 

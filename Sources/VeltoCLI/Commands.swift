@@ -26,7 +26,7 @@ func required(_ what: String) -> String {
 
 /// Fails on anything left over, so a typo like `--sourse` isn't silently ignored.
 func done() {
-    if let extra = args.first { fail("unexpected argument \"\(extra)\"") }
+    if let message = Parse.unexpected(args) { fail(message) }
 }
 
 func onOff(_ value: String, _ name: String) -> Bool {
@@ -290,12 +290,42 @@ func sourceCommand() {
     }
 }
 
+/// The terminal settings to put back when Ctrl-C ends the hidden prompt; a C signal handler can't capture.
+private var terminalBeforePrompt = termios()
+
+/// Reads a line from the terminal without echo and without a length limit (getpass(3) stops at 128).
+/// The terminal settings are restored on every path, Ctrl-C included.
+func readHidden(_ prompt: String) -> String? {
+    guard tcgetattr(STDIN_FILENO, &terminalBeforePrompt) == 0 else { return nil }
+    var hidden = terminalBeforePrompt
+    hidden.c_lflag &= ~tcflag_t(ECHO | ICANON)
+    withUnsafeMutableBytes(of: &hidden.c_cc) { cc in cc[Int(VMIN)] = 1; cc[Int(VTIME)] = 0 }
+    let restore: @convention(c) (Int32) -> Void = { signal in
+        _ = tcsetattr(STDIN_FILENO, TCSAFLUSH, &terminalBeforePrompt)
+        var newline: UInt8 = 10
+        _ = Darwin.write(STDERR_FILENO, &newline, 1)
+        _ = Darwin.signal(signal, SIG_DFL)
+        _ = raise(signal)
+    }
+    let previous = (signal(SIGINT, restore), signal(SIGTERM, restore), signal(SIGHUP, restore))
+    defer {
+        _ = tcsetattr(STDIN_FILENO, TCSAFLUSH, &terminalBeforePrompt)
+        _ = signal(SIGINT, previous.0)
+        _ = signal(SIGTERM, previous.1)
+        _ = signal(SIGHUP, previous.2)
+    }
+    guard tcsetattr(STDIN_FILENO, TCSAFLUSH, &hidden) == 0 else { return nil }
+    FileHandle.standardError.write(Data(prompt.utf8))
+    defer { FileHandle.standardError.write(Data("\n".utf8)) }
+    return SecretInput.readLine(STDIN_FILENO)
+}
+
 /// From stdin, never from an argument: arguments end up in shell history and `ps`.
 func readSecret() -> String {
     let value: String
     if isatty(STDIN_FILENO) == 1 {
-        guard let typed = getpass("Secret (input hidden): ") else { fail("no secret read") }
-        value = String(cString: typed)
+        guard let typed = readHidden("Secret (input hidden): ") else { fail("no secret read") }
+        value = typed
     } else {
         value = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
     }
@@ -462,7 +492,11 @@ func applySourceOptions(_ source: inout Source) {
     if let context = option("--context") { source.dockerContext = context }
     if let command = option("--command") { source.command = command }
     for repo in options("--repo") where !source.repos.contains(repo) { source.repos.append(repo) }
-    for repo in options("--remove-repo") { source.repos.removeAll { $0.caseInsensitiveCompare(repo) == .orderedSame } }
+    for repo in options("--remove-repo") {
+        let before = source.repos.count
+        source.repos.removeAll { CIRepo.matches($0, removing: repo) }
+        if source.repos.count == before { fail("no repo \"\(repo)\"") }
+    }
     if let value = option("--watch-targets") { source.watchTargets = onOff(value, "--watch-targets") }
     for spec in options("--probe") {
         guard let colon = spec.firstIndex(of: ":"), let type = Probe.Kind(rawValue: spec[..<colon].lowercased()) else {
@@ -696,7 +730,7 @@ Options:
   --generator-base-url URL               resolves relative alert links (Alertmanager and Grafana)
   --context NAME                         Docker context
   --command CMD                          what a command source runs: prints a number or JSON items
-  --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO       CI sources
+  --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO[@BRANCH]  CI sources
   --probe TYPE:TARGET  --remove-probe TARGET                  http, tcp, tls, dns, ping or ssh
   --query PROMQL [--query-name NAME] [--unit percent|bytes|seconds|days] [--below] [--warn N] [--crit N]
   --remove-query NAME  --watch-targets on|off                 Prometheus and Mimir

@@ -59,6 +59,9 @@ final class RemoteControl {
         switch command {
         case .ping:
             return nil
+        case .refresh:
+            guard await monitor.refreshAndWait() else { throw ControlError("no new check result was saved") }
+            return nil
         case let .snooze(sourceID, alert, byName, until):
             _ = try source(sourceID)
             monitor.snooze(alert, in: sourceID, scope: byName ? .name : .alert, until: until)
@@ -125,6 +128,7 @@ final class RemoteControl {
                         action: storing ? "Store" : "Delete")
             if let secret, storing { try Secrets.write(secret, for: sourceID) } else { try Secrets.delete(sourceID) }
             monitor.cancelEditorSecret(for: sourceID)
+            await DefaultBranchCache.shared.clear(sourceID)
             monitor.refresh()
             return (secret?.isEmpty ?? true ? "Removed the secret of " : "Saved the secret of ") + source.displayName
         case .testSource(let id):

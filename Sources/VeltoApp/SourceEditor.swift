@@ -18,6 +18,7 @@ struct SourceEditor: View {
     @State private var keychainError: String?
     @State private var testResult: TestResult?
     @State private var testing = false
+    @State private var testTask: Task<Void, Never>?
     @FocusState private var nameFocused: Bool
     @FocusState private var urlFocused: Bool
     /// A suggested CI source arrives with a token command and no repos: open the checklist right away.
@@ -208,7 +209,10 @@ struct SourceEditor: View {
                 GlassSection(title: "Pinned queries",
                              footer: "Instant PromQL queries checked with every refresh. A value past a threshold counts as firing; no data is never shown as healthy.") {
                     ForEach($source.queries) { $query in
-                        QueryEditor(query: $query, source: source) { source.queries.removeAll { $0.id == query.id } }
+                        QueryEditor(query: $query, source: source, secret: secret,
+                                    flushSecret: { monitor.flushEditorSecret(for: source.id) }) {
+                            source.queries.removeAll { $0.id == query.id }
+                        }
                     }
                     HStack(spacing: 10) {
                         Button { source.queries.append(PinnedQuery()) } label: { Label("Add Query", systemImage: "plus") }
@@ -349,7 +353,7 @@ struct SourceEditor: View {
         }
         .onChange(of: urlFocused) { focused in if !focused { normalizeURL() } }
         .onChange(of: source) { new in
-            testResult = nil
+            cancelTest()
             let old = saved ?? new
             saved = new
             monitor.update(debounceSave: true) { config in
@@ -366,6 +370,7 @@ struct SourceEditor: View {
             source = current
         }
         .onDisappear {
+            cancelTest()
             monitor.flushEditorWrites()
             // "Other Source…" left untouched: don't keep an empty source around.
             if let current = monitor.config.sources.first(where: { $0.id == source.id }), current.isBlank {
@@ -377,7 +382,7 @@ struct SourceEditor: View {
                   let current = monitor.config.sources.first(where: { $0.id == source.id }),
                   !Source.serverChanged(current, source), current.auth == source.auth else { return }
             enteredSecret = value
-            testResult = nil
+            cancelTest()
             keychainError = nil
             monitor.queueEditorSecret(value, for: source.id)
         }
@@ -440,16 +445,26 @@ struct SourceEditor: View {
 
     private func test() {
         monitor.flushEditorSecret(for: source.id)
+        testTask?.cancel()
         testing = true
-        let source = source
-        Task {
+        let source = source, secret = secret
+        testTask = Task {
             let result = await Monitor.test(source)
+            guard !Task.isCancelled else { return }
             testing = false
+            guard Source.isCurrent(source, secret: secret, self.source, secret: self.secret) else { return }
             switch result {
             case .success(let result): testResult = .success(result.total + result.checks.filter(\.state.isBreach).count)
             case .failure(let error): testResult = .failure((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
         }
+    }
+
+    private func cancelTest() {
+        testTask?.cancel()
+        testTask = nil
+        testing = false
+        testResult = nil
     }
 }
 
@@ -457,9 +472,12 @@ struct SourceEditor: View {
 private struct QueryEditor: View {
     @Binding var query: PinnedQuery
     let source: Source
+    let secret: String
+    let flushSecret: () -> Void
     let remove: () -> Void
     @State private var result: Check?
     @State private var testing = false
+    @State private var testTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -502,16 +520,30 @@ private struct QueryEditor: View {
             }
         }
         .padding(.vertical, 6)
-        .onChange(of: query) { _ in result = nil }
+        .onChange(of: query) { _ in cancelTest() }
+        .onChange(of: source) { _ in cancelTest() }
+        .onChange(of: secret) { _ in cancelTest() }
+        .onDisappear(perform: cancelTest)
     }
 
     private func test() {
+        flushSecret()
+        testTask?.cancel()
         testing = true
         let query = query, source = source
-        Task {
-            result = await Monitor.test(query, on: source)
+        testTask = Task {
+            let checked = await Monitor.test(query, on: source)
+            guard !Task.isCancelled else { return }
             testing = false
+            if query == self.query { result = checked }
         }
+    }
+
+    private func cancelTest() {
+        testTask?.cancel()
+        testTask = nil
+        testing = false
+        result = nil
     }
 }
 
@@ -522,6 +554,7 @@ private struct ProbeEditor: View {
     let remove: () -> Void
     @State private var result: Check?
     @State private var testing = false
+    @State private var testTask: Task<Void, Never>?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -541,11 +574,14 @@ private struct ProbeEditor: View {
                     .lineLimit(1)
             }
             Button(testing ? "…" : "Test") {
+                testTask?.cancel()
                 testing = true
                 let probe = probe
-                Task {
-                    result = await ProbeRunner.run(probe, skipTLSVerify: skipTLSVerify)
+                testTask = Task {
+                    let checked = await ProbeRunner.run(probe, skipTLSVerify: skipTLSVerify)
+                    guard !Task.isCancelled else { return }
                     testing = false
+                    if probe == self.probe { result = checked }
                 }
             }
             .buttonStyle(GlassButtonStyle())
@@ -554,7 +590,16 @@ private struct ProbeEditor: View {
                 .buttonStyle(GlassButtonStyle(destructive: true))
                 .help("Remove probe")
         }
-        .onChange(of: probe) { _ in result = nil }
+        .onChange(of: probe) { _ in cancelTest() }
+        .onChange(of: skipTLSVerify) { _ in cancelTest() }
+        .onDisappear(perform: cancelTest)
+    }
+
+    private func cancelTest() {
+        testTask?.cancel()
+        testTask = nil
+        testing = false
+        result = nil
     }
 }
 

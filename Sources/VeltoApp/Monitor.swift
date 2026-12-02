@@ -47,6 +47,7 @@ final class Monitor: ObservableObject {
     private var recentEvents: [HistoryEvent] = []
     private var lastPrune = Date.distantPast
     private var refreshQueued: Set<UUID> = []
+    private var refreshWaiters: [CheckedContinuation<Bool, Never>] = []
     private var inFlight: Set<UUID> = []
     private var pendingEditorConfig: Task<Void, Never>?
     private var pendingEditorSecrets: [UUID: (value: String, write: Task<Void, Never>)] = [:]
@@ -99,13 +100,32 @@ final class Monitor: ObservableObject {
     /// Checks every source (Check Now, waking, a config edit). A source already checking runs again
     /// after its result arrives, so a config edit mid-check is still picked up.
     func refresh() {
+        if !refreshWaiters.isEmpty { return }
         let sources = config.sources.filter(\.isActive)
         refreshQueued.formUnion(sources.map(\.id).filter(inFlight.contains))
         check(sources.filter { !inFlight.contains($0.id) })
     }
 
+    /// CLI requests wait for a new check, including any sources that are already checking.
+    func refreshAndWait() async -> Bool {
+        await withCheckedContinuation { continuation in
+            refreshWaiters.append(continuation)
+            startWaitingRefresh()
+        }
+    }
+
+    private func startWaitingRefresh() {
+        guard inFlight.isEmpty, !refreshWaiters.isEmpty else { return }
+        let waiting = refreshWaiters
+        refreshWaiters.removeAll()
+        let sources = config.sources.filter(\.isActive)
+        refreshQueued.subtract(sources.map(\.id))
+        check(sources, waiting: waiting)
+    }
+
     /// The scheduler tick picks up any due source that is not already checking.
     private func refreshDue() {
+        guard refreshWaiters.isEmpty else { return }
         check(config.dueSources(lastPolled: lastPolled, inFlight: inFlight, now: Date(), retryDeadlines: retryDeadlines))
     }
 
@@ -114,11 +134,14 @@ final class Monitor: ObservableObject {
                    uniquingKeysWith: max)
     }
 
-    private func check(_ requested: [Source]) {
+    private func check(_ requested: [Source], waiting: [CheckedContinuation<Bool, Never>] = []) {
         let started = Date()
         let deadlines = retryDeadlines
         let sources = requested.filter { (deadlines[$0.id] ?? .distantPast) <= started }
-        guard !sources.isEmpty else { return }
+        guard !sources.isEmpty else {
+            for waiter in waiting { waiter.resume(returning: false) }
+            return
+        }
         let generation = eventGeneration
         for source in sources { lastPolled[source.id] = started }
         inFlight.formUnion(sources.map(\.id))
@@ -140,18 +163,28 @@ final class Monitor: ObservableObject {
                 }
                 var newAlerts: [CheckRound.Item] = []
                 var remaining = sources.count
+                var applied = true
+                var saved = false
                 for await (source, result) in group {
                     remaining -= 1
                     let now = Date()
-                    apply([source.id: result], polled: [source], started: started, generation: generation,
-                          at: now, includeReminders: remaining == 0, newAlerts: &newAlerts)
+                    if !waiting.isEmpty {
+                        let current = config.sources.first { $0.id == source.id && $0.isActive }
+                        if current.map({ Source.connectionChanged(source, $0) }) != false {
+                            applied = false
+                        }
+                    }
+                    saved = apply([source.id: result], polled: [source], started: started, generation: generation,
+                                  at: now, includeReminders: remaining == 0, newAlerts: &newAlerts)
                     inFlight.remove(source.id)
-                    if refreshQueued.remove(source.id) != nil,
+                    if refreshWaiters.isEmpty, refreshQueued.remove(source.id) != nil,
                        let current = config.sources.first(where: { $0.id == source.id && $0.isActive }) {
                         check([current])
                     }
                     if inFlight.isEmpty { isRefreshing = false }
                 }
+                for waiter in waiting { waiter.resume(returning: applied && saved) }
+                startWaitingRefresh()
             }
         }
     }
@@ -181,7 +214,7 @@ final class Monitor: ObservableObject {
     }
 
     private func apply(_ results: [UUID: CheckRound.Outcome], polled: [Source], started: Date, generation: UUID,
-                       at now: Date, includeReminders: Bool, newAlerts: inout [CheckRound.Item]) {
+                       at now: Date, includeReminders: Bool, newAlerts: inout [CheckRound.Item]) -> Bool {
         var round = CheckRound.State(config: config, snapshot: snapshot, recentEvents: recentEvents, lastReminded: lastReminded,
                                      outages: outages, eventBaselines: eventBaselines, eventGeneration: eventGeneration)
         let effects = CheckRound.apply(results, polled: polled, started: started, generation: generation,
@@ -197,7 +230,7 @@ final class Monitor: ObservableObject {
             lastPrune = now
             persist("history.jsonl") { try History.prune(now: now) }
         }
-        save()
+        let savedSnapshot = save()
         if lastReminded != savedReminded, persist("state.json", { try Store.save(AppState(lastReminded: lastReminded)) }) {
             savedReminded = lastReminded
         }
@@ -223,6 +256,7 @@ final class Monitor: ObservableObject {
             case let .outages(down, up, withdraw): onOutages?(down, up, withdraw)
             }
         }
+        return savedSnapshot
     }
 
     private func applyMutes(now: Date = Date()) {
@@ -401,6 +435,10 @@ final class Monitor: ObservableObject {
             pendingEditorConfig = nil
         }
         reconcile()
+        scheduleRefresh()
+    }
+
+    private func scheduleRefresh() {
         pendingRefresh?.cancel()
         pendingRefresh = Task {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -441,12 +479,13 @@ final class Monitor: ObservableObject {
         save()
     }
 
-    private func save() {
+    @discardableResult
+    private func save() -> Bool {
         // A broken config is left for the user to fix; saving would replace it with defaults, and the
         // snapshot with one for no sources.
-        guard configError == nil else { return }
+        guard configError == nil else { return false }
         if pendingEditorConfig == nil { persist("config.json") { try Store.save(config) } }
-        persist("snapshot.json") { try Store.save(snapshot) }
+        return persist("snapshot.json") { try Store.save(snapshot) }
     }
 
     private func flushEditorConfig() {
@@ -473,7 +512,10 @@ final class Monitor: ObservableObject {
     func flushEditorSecret(for id: UUID) {
         guard let value = pendingEditorSecrets[id]?.value else { return }
         cancelEditorSecret(for: id)
-        persist("Keychain") { try Secrets.write(value, for: id) }
+        if persist("Keychain", { try Secrets.write(value, for: id) }) {
+            Task { await DefaultBranchCache.shared.clear(id) }
+            scheduleRefresh()
+        }
     }
 
     func flushEditorWrites() {

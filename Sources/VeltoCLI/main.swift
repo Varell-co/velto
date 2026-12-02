@@ -16,7 +16,7 @@ let usage = """
 velto \(version) · Prometheus, Grafana Mimir and Alertmanager alerts at a glance
 
 Read:
-  velto status [--format default|plain|json|starship|waybar|xbar]
+  velto status [--format default|plain|json|starship|waybar|xbar|swiftbar] [--json]
   velto alerts [--source NAME] [--severity critical|warning|info] [--env NAME] [--group] [--format csv|json]
   velto checks [--source NAME] [--json]
   velto history [--since 24h|7d] [--source NAME] [--format csv|json]
@@ -61,7 +61,7 @@ Options:
   --no-color         plain text (also honors NO_COLOR)
 """
 
-var args = Array(CommandLine.arguments.dropFirst())
+var args = Parse.arguments(Array(CommandLine.arguments.dropFirst()))
 func flag(_ name: String) -> Bool {
     guard let i = args.firstIndex(of: name) else { return false }
     args.remove(at: i)
@@ -110,7 +110,9 @@ let snapshot = Store.loadSnapshot()
 
 switch command {
 case "status":
-    let format = option("--format") ?? "default"
+    let json = flag("--json")
+    let format = option("--format") ?? (json ? "json" : "default")
+    done()
     switch format {
     case "default":
         let status = Status(snapshot: snapshot)
@@ -120,8 +122,12 @@ case "status":
     case "starship": print(Render.starship(snapshot))
     case "waybar": print(Render.waybar(snapshot))
     case "xbar": print(Render.xbar(snapshot, cli: executablePath()))
+    case "swiftbar": print(Render.swiftbar(snapshot, cli: executablePath()))
     default: fail("unknown format \"\(format)\"")
     }
+    // Status bars may hide a failing command's output, so only the formats meant for
+    // scripts carry the health in the exit code.
+    if ["default", "plain", "json"].contains(format) { exit(Status(snapshot: snapshot).exitCode) }
 
 case "alerts":
     let source = option("--source")
@@ -131,20 +137,28 @@ case "alerts":
     } ?? .none
     let filter = AlertFilter(minimum: minimum, environment: option("--env"))
     let grouped = flag("--group")
-    switch exportFormat() {
+    let format = exportFormat()
+    done()
+    if let source {
+        let names = (snapshot?.sources ?? []).map(\.name) + ((try? Store.loadConfig())?.sources ?? []).map(\.displayName)
+        guard names.contains(where: { $0.caseInsensitiveCompare(source) == .orderedSame }) else {
+            fail("no source named \"\(source)\" · see: velto sources")
+        }
+    }
+    switch format {
     // The whole snapshot, as before: scripts already parse it.
     case .json?: print(Render.json(snapshot))
     case .csv?:
-        if let source, !(snapshot?.sources ?? []).contains(where: { $0.name.caseInsensitiveCompare(source) == .orderedSame }) {
-            fail("no source named \"\(source)\"")
-        }
         print(Export.alerts(snapshot, source: source, filter: filter, format: .csv), terminator: "")
-    case nil: print(Render.alerts(snapshot, source: source, filter: filter, grouped: grouped, style: style), terminator: "")
+    case nil:
+        print(Render.alerts(snapshot, source: source, filter: filter, grouped: grouped, style: style), terminator: "")
     }
 
 case "checks":
     let source = option("--source")
-    if flag("--json") {
+    let json = flag("--json")
+    done()
+    if json {
         struct Entry: Encodable { let source: String; let paused: Bool; let offline: Bool; let checks: [Check] }
         let entries = (snapshot?.sources ?? []).filter { source == nil || $0.name.caseInsensitiveCompare(source!) == .orderedSame }
             .map { Entry(source: $0.name, paused: $0.isPaused, offline: $0.isOffline, checks: $0.checks) }
@@ -159,29 +173,30 @@ case "history":
         fail("--since takes a duration like 30m, 24h or 7d")
     }
     let source = option("--source")
-    let events = History.load(since: Date().addingTimeInterval(-amount * seconds))
-        .filter { source == nil || $0.source.caseInsensitiveCompare(source!) == .orderedSame }
-    if let format = exportFormat() {
+    let format = exportFormat()
+    done()
+    let since = Date().addingTimeInterval(-amount * seconds)
+    var events = History.load(since: source == nil ? since : .distantPast)
+    if let source {
+        guard let matched = History.events(events, source: source, sources: loadConfig().sources) else {
+            fail("no source named \"\(source)\" · see: velto sources")
+        }
+        events = matched.filter { $0.at >= since }
+    }
+    if let format {
         print(Export.history(events, format: format), terminator: format == .csv ? "" : "\n")
     } else {
         print(Render.history(events, style: style), terminator: "")
     }
 
 case "refresh":
+    done()
     guard appIsRunning() else { fail("the Velto app isn't running. Start it with: velto open") }
-    let before = snapshot?.checkedAt
-    DistributedNotificationCenter.default().postNotificationName(Store.refreshNotification, object: nil, deliverImmediately: true)
-    // Sources time out after 10 s, so 15 s covers a full check; past that, show what is there.
-    let deadline = Date().addingTimeInterval(15)
-    var fresh = snapshot
-    while Date() < deadline {
-        Thread.sleep(forTimeInterval: 0.25)
-        fresh = Store.loadSnapshot()
-        if let at = fresh?.checkedAt, at != before { break }
-    }
-    print(Render.alerts(fresh, style: style), terminator: "")
+    _ = send(.refresh, timeout: 45)
+    print(Render.alerts(Store.loadSnapshot(), style: style), terminator: "")
 
 case "doctor":
+    done()
     doctor()
 
 case "snooze": snoozeCommand()
@@ -198,7 +213,9 @@ case "backup": backupCommand()
 case "claude": claudeCommand()
 
 case "open":
-    if let page = positional() {
+    let page = positional()
+    done()
+    if let page {
         let pages = ["overview", "alerts", "sources", "settings"]
         guard pages.contains(page) else { fail("open takes " + pages.joined(separator: ", ")) }
         _ = send(.show(pane: page))
@@ -215,6 +232,7 @@ case "help", "--help", "-h":
     print(usage)
 
 case "version", "--version", "-v":
+    done()
     print("velto \(version)")
 
 default:
@@ -223,7 +241,7 @@ default:
 
 func appIsRunning() -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: Store.bundleID).isEmpty }
 
-/// Absolute path for xbar, which runs plugins without the user's PATH.
+/// Absolute path for xbar and SwiftBar, which run plugins without the user's PATH.
 func executablePath() -> String { (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath().path }
 
 func doctor() {
