@@ -8,6 +8,9 @@ import SwiftUI
 final class MenuWindow: NSObject, NSWindowDelegate {
     private var panel: MenuPanelWindow?
     private var monitors: [Any] = []
+    /// When the Space or display last changed: focus-return checks it, since the panel can lose key before
+    /// macOS reports the Space change.
+    private var lastSpaceChange = Date.distantPast
     /// A click on the icon while open first closes the panel through focus loss; this stops the same
     /// click from opening it again.
     private var closedAt = Date.distantPast
@@ -21,7 +24,20 @@ final class MenuWindow: NSObject, NSWindowDelegate {
 
     var isOpen: Bool { panel != nil }
 
-    init(content: @escaping () -> AnyView) { self.content = content }
+    init(content: @escaping () -> AnyView) {
+        self.content = content
+        super.init()
+        // Switching Space or display: close at once and leave focus alone. Giving it back to the previous
+        // app would pull the user back to that app's Space.
+        let leave: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor in
+                self?.lastSpaceChange = Date()
+                self?.close(returnFocus: false)
+            }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: leave)
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: leave)
+    }
 
     /// Opens the panel unless it just closed (the click that closed it).
     func toggle(below button: NSStatusBarButton) {
@@ -78,9 +94,9 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         ].compactMap { $0 }
     }
 
-    func close() {
+    func close(returnFocus: Bool = true) {
         guard let panel else { return }
-        let previous = previousApp
+        let previous = returnFocus ? previousApp : nil
         previousApp = nil
         self.panel = nil
         monitors.forEach(NSEvent.removeMonitor)
@@ -88,6 +104,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         closedAt = Date()
         onClose()
         // Closing is faster than opening: the system is responding, not the user deciding.
+        guard returnFocus else { panel.orderOut(nil); return }
         animate(panel, to: 0, duration: 0.12) { [weak self] in
             MainActor.assumeIsolated {
                 panel.orderOut(nil)
@@ -100,7 +117,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     /// go nowhere. Checked after the panel is gone: if the user clicked another app, Velto is no longer
     /// active; if an action opened one of Velto's windows, that window stays in front.
     private func returnActivation(closing panel: NSWindow, previous: NSRunningApplication?) {
-        guard NSApp.isActive, self.panel == nil else { return }
+        guard NSApp.isActive, self.panel == nil, Date().timeIntervalSince(lastSpaceChange) > 1 else { return }
         let otherWindow = NSApp.windows.contains { $0 !== panel && $0.isVisible && !$0.className.contains("StatusBar") }
         guard !otherWindow else { return }
         if let previous, !previous.isTerminated { previous.activate(options: []) } else { NSApp.hide(nil) }
