@@ -31,10 +31,11 @@ import Testing
         let newer = day.appendingPathComponent("rollout-b.jsonl")
         try (Self.codexLine + "\n").write(to: older, atomically: true, encoding: .utf8)
         let fifty = Self.codexLine.replacingOccurrences(of: "\"used_percent\":68.0", with: "\"used_percent\":50.0")
-        try (fifty + "\n" + #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":null}}"# + "\n").write(to: newer, atomically: true, encoding: .utf8)
+        let otherFamily = Self.codexLine.replacingOccurrences(of: #""limit_id":"codex""#, with: #""limit_id":"codex_bengalfox""#)
+        try (fifty + "\n" + otherFamily + "\n" + #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":null}}"# + "\n").write(to: newer, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: older.path)
         try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: newer.path)
-        #expect(CodexLog.latest(in: dir)?.windows.first?.usedPercent == 50, "newest file, last line with limits")
+        #expect(CodexLog.latest(in: dir)?.windows.first?.usedPercent == 50, "newest default-family limits (#83)")
 
         try (#"{"type":"event_msg","payload":{"type":"token_count","rate_limits":null}}"# + "\n").write(to: newer, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: newer.path)
@@ -84,7 +85,7 @@ import Testing
         let extra = ClaudeStatusLine.parse(stdin: Data(#"{"rate_limits":{"seven_day_opus":{"used_percentage":3},"five_hour":{"used_percentage":5},"spend_limit":{"amount":4}}}"#.utf8))
         #expect(extra?.windows.map(\.label) == ["5-hour", "Seven day opus"], "unknown windows by key, after known ones")
 
-        #expect(ClaudeStatusLine.fallbackLine(both) == "Claude 5h 68% · wk 21%")
+        #expect(ClaudeStatusLine.fallbackLine(both, now: now) == "Claude 5h 68% · wk 21%")
         #expect(ClaudeStatusLine.fallbackLine(nil) == "Claude")
     }
 
@@ -189,28 +190,64 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let usageURL = dir.appendingPathComponent("claude-usage.json")
         let input = Data(Self.statusJSON.utf8)
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
 
-        #expect(await ClaudeStatusLine.run(stdin: input, then: "cat", usageURL: usageURL) == Self.statusJSON, "wrapped command gets stdin")
+        #expect(await ClaudeStatusLine.run(stdin: input, then: "cat", usageURL: usageURL, now: now) == Self.statusJSON, "wrapped command gets stdin")
         let saved = try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL))
         #expect(saved.windows.map(\.usedPercent) == [68, 21.4])
         let attributes = try FileManager.default.attributesOfItem(atPath: usageURL.path)
         #expect((attributes[.posixPermissions] as? Int) == 0o600)
 
         let start = Date()
-        #expect(await ClaudeStatusLine.run(stdin: input, then: "sleep 5", usageURL: usageURL) == "Claude 5h 68% · wk 21%")
+        #expect(await ClaudeStatusLine.run(stdin: input, then: "sleep 5", usageURL: usageURL, now: now) == "Claude 5h 68% · wk 21%")
         #expect(Date().timeIntervalSince(start) < 3.5, "timeout falls back within about 3 s")
-        #expect(await ClaudeStatusLine.run(stdin: input, then: "exit 1", usageURL: usageURL) == "Claude 5h 68% · wk 21%")
-        #expect(await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL) == "Claude 5h 68% · wk 21%")
+        #expect(await ClaudeStatusLine.run(stdin: input, then: "exit 1", usageURL: usageURL, now: now) == "Claude 5h 68% · wk 21%")
+        #expect(await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL, now: now) == "Claude 5h 68% · wk 21%")
 
         let modified = attributes[.modificationDate] as? Date
-        _ = await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL)
+        _ = await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL, now: now)
         #expect(try FileManager.default.attributesOfItem(atPath: usageURL.path)[.modificationDate] as? Date == modified, "unchanged usage leaves the file alone")
 
         let onlyFive = Data(#"{"rate_limits":{"five_hour":{"used_percentage":70}}}"#.utf8)
-        _ = await ClaudeStatusLine.run(stdin: onlyFive, then: nil, usageURL: usageURL)
+        _ = await ClaudeStatusLine.run(stdin: onlyFive, then: nil, usageURL: usageURL, now: now)
         let merged = try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL))
         #expect(merged.windows.map(\.usedPercent) == [70, 21.4], "a window no longer sent keeps its last value")
-        #expect(await ClaudeStatusLine.run(stdin: Data("{}".utf8), then: nil, usageURL: usageURL) == "Claude 5h 70% · wk 21%", "no limits: the saved ones")
+        #expect(await ClaudeStatusLine.run(stdin: Data("{}".utf8), then: nil, usageURL: usageURL, now: now) == "Claude 5h 70% · wk 21%", "no limits: the saved ones")
+    }
+
+    @Test("Lower usage in the same window retains the prior reading (#54)") func oldUsageReading() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-plan-reading-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let usageURL = dir.appendingPathComponent("usage.json")
+        let saved = PlanUsage(
+            windows: [
+                PlanWindow(id: "five_hour", minutes: 300, usedPercent: 40, resetsAt: now.addingTimeInterval(600)),
+                PlanWindow(id: "seven_day", minutes: 10080, usedPercent: 20, resetsAt: nil)
+            ],
+            observedAt: now.addingTimeInterval(-120)
+        )
+        try Store.writeData(Store.encoder.encode(saved), to: usageURL)
+        let input = Data("""
+        {"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":\(now.addingTimeInterval(600).timeIntervalSince1970)},"seven_day":{"used_percentage":20}}}
+        """.utf8)
+        #expect(await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL, now: now) == "Claude 5h 40% · wk 20%")
+        #expect(try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL)) == saved)
+    }
+
+    @Test("Statusline drops expired windows and orders active ones (#86)") func statuslineWindowOrder() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-plan-expiry-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let usageURL = dir.appendingPathComponent("usage.json")
+        let five = PlanWindow(id: "five_hour", minutes: 300, usedPercent: 96, resetsAt: now)
+        let input = Data(#"{"rate_limits":{"seven_day":{"used_percentage":20}}}"#.utf8)
+        try Store.writeData(Store.encoder.encode(PlanUsage(windows: [five], observedAt: now)), to: usageURL)
+        #expect(await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL, now: now) == "Claude wk 20%")
+        #expect(try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL)).windows.map(\.id) == ["seven_day"])
+
+        var active = five
+        active.resetsAt = now.addingTimeInterval(60)
+        try Store.writeData(Store.encoder.encode(PlanUsage(windows: [active], observedAt: now)), to: usageURL)
+        #expect(await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL, now: now) == "Claude 5h 96% · wk 20%")
     }
 }
 

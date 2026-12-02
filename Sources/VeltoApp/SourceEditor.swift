@@ -781,16 +781,29 @@ private struct MetricRow: View {
 private struct ThresholdField: View {
     @Binding var value: Double?
     @State private var text = ""
+    @State private var invalid = false
 
     var body: some View {
-        TextField("", text: $text, prompt: Text("–"))
-            .glassField()
-            .frame(width: 70)
-            .onAppear { text = value.map { PinnedQuery.Unit.none.format($0) } ?? "" }
-            .onChange(of: text) { new in
-                let trimmed = new.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-                if trimmed.isEmpty { value = nil } else if let parsed = Double(trimmed) { value = parsed }
+        VStack(alignment: .leading, spacing: 3) {
+            TextField("", text: $text, prompt: Text("–"))
+                .glassField()
+                .frame(width: 70)
+            if invalid {
+                Text("Use a decimal without grouping")
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
+        }
+        .onAppear { text = value.map { PinnedQuery.Unit.none.format($0) } ?? "" }
+        .onChange(of: text) { new in
+            do {
+                let parsed = try PinnedQuery.parseThreshold(new, current: value)
+                if parsed != value { value = parsed }
+                invalid = false
+            } catch {
+                invalid = true
+            }
+        }
     }
 }
 

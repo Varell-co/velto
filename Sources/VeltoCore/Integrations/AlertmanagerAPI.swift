@@ -31,15 +31,18 @@ struct AlertmanagerAPI: SilenceIntegration {
 
     func endpoint(for source: Source) -> URL? {
         guard source.baseURL != nil else { return nil }
-        return URL(string: alertmanagerBase(for: source) + "/api/v2/alerts?active=true&silenced=true&inhibited=true")
+        let path = kind == .grafana ? "/api/v2/alerts" : "/api/v2/alerts/groups"
+        let muted = kind == .grafana ? "" : "&muted=true"
+        return URL(string: alertmanagerBase(for: source) + path + "?active=true&silenced=true&inhibited=true" + muted)
     }
 
     func normalize(_ url: String) -> String {
-        URLText.strip(url, suffixes: ["/api/v2/alerts", "/#/alerts", "/#", "/alerting/list", "/alerting"])
+        URLText.strip(URLText.dropQueryAndFragment(url),
+                      suffixes: ["/api/v2/alerts/groups", "/api/v2/alerts", "/alerting/list", "/alerting"])
     }
 
     func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
         let data = try await fetchEndpoint(for: source, credentials: credentials)
-        return try AlertParser.alertmanagerResult(data)
+        return try AlertParser.alertmanagerResult(data, grouped: kind != .grafana)
     }
 }

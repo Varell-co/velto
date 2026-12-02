@@ -133,11 +133,20 @@ public final class InstanceLock {
 
     /// Nil when another holder has the lock, or the file can't be opened.
     public static func acquire(at url: URL = Store.lockURL) -> InstanceLock? {
+        acquire(at: url, waiting: false)
+    }
+
+    static func acquire(at url: URL, waiting: Bool) -> InstanceLock? {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); return nil }
+        let flags = waiting ? LOCK_EX : LOCK_EX | LOCK_NB
+        while flock(fd, flags) != 0 {
+            if errno == EINTR { continue }
+            close(fd)
+            return nil
+        }
         return InstanceLock(descriptor: fd)
     }
 

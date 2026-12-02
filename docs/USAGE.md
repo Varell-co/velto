@@ -17,7 +17,7 @@ To import later, use **Settings → Pulse → Import**. The import carries over 
 | Prometheus | `/api/v1/alerts` |
 | Grafana Mimir | `/prometheus/api/v1/alerts` (tenant sent as `X-Scope-OrgID`) |
 | Grafana Alerting | `/api/alertmanager/grafana/api/v2/alerts` |
-| Alertmanager | `/api/v2/alerts` (standalone, e.g. `https://alertmanager.example.com`) |
+| Alertmanager | `/api/v2/alerts/groups` for firing alerts, respecting route mute intervals (e.g. `https://alertmanager.example.com`) |
 | Grafana Loki | `/prometheus/api/v1/alerts` for firing ruler alerts, plus a **Ready** check from `/ready` (tenant sent as `X-Scope-OrgID`; username and password or bearer token). A gateway that hides `/ready` leaves the check unknown, not critical |
 | Mimir Alertmanager | type Alertmanager with `https://mimir.example.com/alertmanager`; tenant sent as `X-Scope-OrgID` |
 | Status page | `/api/v2/summary.json` of any Atlassian Statuspage, e.g. `https://www.githubstatus.com` |
@@ -27,6 +27,8 @@ To import later, use **Settings → Pulse → Import**. The import carries over 
 | PagerDuty | `/incidents` (read-only API key): triggered high urgency is critical, triggered low urgency a warning, acknowledged is info. EU accounts use `https://api.eu.pagerduty.com` |
 
 **Status pages:** choose **Add Source → Status Page** for GitHub, Cloudflare, OpenAI, Claude, Atlassian, Vercel, DigitalOcean, Discord, npm or Docker, or paste any Statuspage address (an incident link works too). Each open incident is an alert: critical or major impact is critical, minor is a warning, none is info, and Open goes to the incident. A component in partial or major outage that no incident mentions yet is an alert too; when two or more components of one group are affected, they show as one alert (`Asia · 12 components in partial outage`). Maintenance and degraded performance are ignored.
+
+A grouped outage keeps the same alert as the number of affected components changes.
 
 **Also works:** vmalert or Thanos Ruler (type Prometheus).
 
@@ -153,6 +155,8 @@ When an alert carries them, Velto shows the links people need during an incident
 | Owner | label `team`, `owner`, `squad` or `service_owner` |
 | Environment | label `env`, `environment`, `cluster` or `tenant` |
 
+Generated Grafana dashboard links keep the Grafana sub-path, such as `/grafana`, when the configured URL or dashboard link includes it.
+
 **Grafana Explore.** Alertmanager alerts, Mimir's included, link to the Prometheus graph page, often as a relative `/graph?g0.expr=…` that opens nothing. In an Alertmanager or Grafana source's editor, under Advanced, set **Explore URL** (your Grafana, e.g. `https://grafana.example.com`) and **Explore data source** (the UID of the Prometheus or Mimir data source) and clicking the alert opens its expression in Grafana Explore over the last hour. **Alert link base** resolves other relative links, e.g. `https://mimir.example.com/prometheus`; absolute links open as they are. An alert left with no usable link opens the source's dashboard link, or nothing. The new link applies from the next check. From the terminal: `velto source edit "Mimir Alertmanager" --explore-url https://grafana.example.com --explore-datasource mimir-prod --generator-base-url https://mimir.example.com/prometheus`.
 
 ## What changed
@@ -252,7 +256,9 @@ CSV columns, with dates in ISO 8601 UTC and fields quoted per RFC 4180. A field 
 
 ## Pinned queries
 
-Prometheus and Mimir sources can watch PromQL values without an alert rule (Source → Pinned queries). Each query has a unit, a side that is bad (above or below) and optional warn and crit thresholds; a value strictly past a threshold counts as firing. An empty result shows `no data` and is never treated as healthy: with nothing firing, the status is `? 1 check no data` (`?` in the menu bar and in Starship) instead of all clear. A broken query marks only its own check, not the whole source. `velto checks` lists every check, healthy ones too.
+In the source editor, enter thresholds with a decimal point or comma. Leave out thousands separators. Clear the field to remove the threshold.
+
+Prometheus and Mimir sources can watch PromQL values without an alert rule (Source → Pinned queries). Each query has a unit, a side that is bad (above or below) and optional warn and crit thresholds; a value strictly past a threshold counts as firing. An empty result shows `no data` and is never treated as healthy: with nothing firing, the status is `? 1 check no data` (`?` in the menu bar and in Starship) instead of all clear. Infinite values display as `inf` or `-inf` and are evaluated against the thresholds. A broken query marks only its own check, not the whole source. `velto checks` lists every check, healthy ones too.
 
 Presets:
 

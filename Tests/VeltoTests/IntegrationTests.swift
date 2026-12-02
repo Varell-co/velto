@@ -3,6 +3,44 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct IntegrationTests {
+    @Test("Alerting sources accept pasted UI links (#79, #80)") func pastedAlertingURLs() {
+        #expect(SourceKind.alertmanager.integration.normalize("https://am.example.com/#/alerts?silenced=false") == "https://am.example.com")
+        #expect(SourceKind.grafana.integration.normalize("https://g.example.com/grafana/alerting/list?view=state") == "https://g.example.com/grafana")
+        for route in ["query?g0.expr=up", "targets", "rules", "service-discovery", "status"] {
+            #expect(SourceKind.prometheus.integration.normalize("https://prom.example.com/\(route)") == "https://prom.example.com")
+        }
+    }
+
+    @Test("Alertmanager groups honor time mutes (#64)") func alertGroupMutes() throws {
+        let response = Data("""
+        [
+          {"alerts":[
+            {"labels":{"alertname":"Muted"},"fingerprint":"m","status":{"state":"active","mutedBy":["off-hours"]}},
+            {"labels":{"alertname":"Active"},"fingerprint":"a","status":{"state":"active","mutedBy":["off-hours"]}},
+            {"labels":{"alertname":"Suppressed"},"fingerprint":"s","status":{"state":"suppressed","mutedBy":["off-hours"]}}
+          ]},
+          {"alerts":[
+            {"labels":{"alertname":"Active"},"fingerprint":"a","status":{"state":"active","mutedBy":[]}}
+          ]}
+        ]
+        """.utf8)
+        let result = try AlertParser.alertmanagerResult(response, grouped: true)
+        #expect(result.alerts.map(\.id) == ["a"])
+        #expect(Set(result.suppressedAlerts.map(\.id)) == ["m", "s"])
+    }
+
+    @Test("Statuspage group identity survives a second affected child (#51)") func statuspageGroupIdentity() throws {
+        let first = Data(#"{"components":[{"id":"g","name":"API","status":"partial_outage","group":true},{"id":"a","name":"A","status":"partial_outage","group_id":"g"},{"id":"b","name":"B","status":"operational","group_id":"g"}]}"#.utf8)
+        let second = Data(String(decoding: first, as: UTF8.self).replacingOccurrences(of: "operational", with: "partial_outage").utf8)
+        let before = try Statuspage.parse(first)
+        let after = try Statuspage.parse(second)
+        #expect(before.map(\.id) == ["sp:g:g"])
+        #expect(after.map(\.id) == before.map(\.id))
+        let source = Source(kind: .statuspage, url: "https://status.example.com")
+        let merged = SnapshotMerge.merge(previous: ok(source, before), result: .success(after), now: now)
+        #expect(merged.started.isEmpty && merged.ended.isEmpty)
+    }
+
     @Test("Integration registry and URL normalizing") func integrations() async {
         for kind in SourceKind.allCases {
             #expect(kind.integration.kind == kind, "\(kind) maps to its own integration")
@@ -156,7 +194,7 @@ import Testing
         #expect(try Statuspage.parse(noIncidents).map(\.severity) == [.critical], "incident.io pages without an incidents list")
         let cdn = Data(#"{"components":[{"id":"asia","name":"Asia","status":"partial_outage","group":true},{"id":"a1","name":"Tokyo","status":"partial_outage","group_id":"asia"},{"id":"a2","name":"Osaka","status":"major_outage","group_id":"asia"},{"id":"e","name":"Europe","status":"operational","group":true},{"id":"e1","name":"Paris","status":"partial_outage","group_id":"e"}],"incidents":[]}"#.utf8)
         let folded = try Statuspage.parse(cdn)
-        #expect(folded.map(\.id) == ["sp:g:asia", "sp:c:e1"] && folded[0].name == "Asia · 2 components in major outage" && folded[0].target == "Tokyo, Osaka"
+        #expect(folded.map(\.id) == ["sp:g:asia", "sp:g:e"] && folded[0].name == "Asia · 2 components in major outage" && folded[0].target == "Tokyo, Osaka"
               && folded[0].severity == .critical && folded[1].name == "Paris · Partial outage", "grouped components fold into one alert: \(folded.map(\.name))")
 
         #expect(Source(kind: .statuspage, url: "https://www.githubstatus.com/").alertsURL()?.absoluteString == "https://www.githubstatus.com/api/v2/summary.json", "endpoint, trailing slash")

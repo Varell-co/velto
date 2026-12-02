@@ -3,6 +3,20 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct AlertingTests {
+    @Test("Pinned queries keep infinities and ignore NaN (#50)") func pinnedInfinities() throws {
+        let above = PinnedQuery(query: "x", unit: .percent, direction: .above, crit: 1_000)
+        let below = PinnedQuery(query: "x", direction: .below, crit: -1_000)
+        let worst = above.worst(of: [1, .infinity, .nan])
+        #expect(worst == .infinity)
+        let check = above.check(value: worst)
+        #expect(check.state == .crit && check.display == "inf")
+        #expect(try Store.decoder.decode(Check.self, from: Store.encoder.encode(check)).state == .crit)
+        #expect(below.worst(of: [-1, -.infinity]) == -.infinity)
+        #expect(below.evaluate(-.infinity) == (.crit, "-inf"))
+        #expect(above.evaluate(-.infinity) == (.ok, "-inf"))
+        #expect(above.evaluate(above.worst(of: [.nan])) == (.unknown, "no data"))
+    }
+
     @Test("Severity top spellings (#36)") func severitySpellings() {
         for label in ["p0", "0", "sev0", "sev1", "SEV2", "S1", "s0", "major", "disaster", "urgent", "P1"] {
             #expect(Severity(label: label) == .critical, "\(label) pages")
@@ -14,9 +28,9 @@ import Testing
 
     @Test("Alertmanager URLs and silences") func alertmanager() throws {
         let am = Source(kind: .alertmanager, url: "https://am.example.com/", orgID: "team-a")
-        #expect(am.alertsURL()?.absoluteString == "https://am.example.com/api/v2/alerts?active=true&silenced=true&inhibited=true", "alertmanager url")
+        #expect(am.alertsURL()?.absoluteString == "https://am.example.com/api/v2/alerts/groups?active=true&silenced=true&inhibited=true&muted=true", "alertmanager url")
         let mimirAM = Source(kind: .alertmanager, url: "https://mimir.example.com/alertmanager")
-        #expect(mimirAM.alertsURL()?.absoluteString == "https://mimir.example.com/alertmanager/api/v2/alerts?active=true&silenced=true&inhibited=true", "mimir alertmanager url")
+        #expect(mimirAM.alertsURL()?.absoluteString == "https://mimir.example.com/alertmanager/api/v2/alerts/groups?active=true&silenced=true&inhibited=true&muted=true", "mimir alertmanager url")
         #expect(am.request(credentials: Credentials())?.value(forHTTPHeaderField: "X-Scope-OrgID") == "team-a", "tenant header for alertmanager")
         #expect(Source(kind: .grafana, url: "https://g.example.com", orgID: "x").request(credentials: Credentials())?.value(forHTTPHeaderField: "X-Scope-OrgID") == nil, "no tenant for grafana")
 

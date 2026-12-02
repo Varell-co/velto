@@ -100,7 +100,10 @@ public enum AlertParser {
     }
 
     private struct GrafanaAlert: Decodable {
-        struct State: Decodable { let state: String? }
+        struct State: Decodable {
+            let state: String?
+            let mutedBy: [String]?
+        }
         let labels: [String: String]
         let annotations: [String: String]?
         let startsAt: String?
@@ -122,22 +125,38 @@ public enum AlertParser {
         try alertmanagerResult(data).alerts
     }
 
-    static func alertmanagerResult(_ data: Data) throws -> SourceResult {
-        guard let response = try? JSONDecoder().decode([GrafanaAlert].self, from: data) else { throw FetchError.unexpectedResponse }
+    static func alertmanagerResult(_ data: Data, grouped: Bool = false) throws -> SourceResult {
+        struct Group: Decodable { let alerts: [GrafanaAlert] }
+        let decoder = JSONDecoder()
+        let response = grouped ? (try? decoder.decode([Group].self, from: data))?.flatMap(\.alerts)
+            : try? decoder.decode([GrafanaAlert].self, from: data)
+        guard let response else { throw FetchError.unexpectedResponse }
         func parse(_ raw: GrafanaAlert) -> Alert {
             alert(labels: raw.labels, annotations: raw.annotations ?? [:], activeAt: raw.startsAt,
                   fingerprint: raw.fingerprint, url: raw.generatorURL)
         }
-        let alerts = response.filter { ($0.status?.state ?? "active") == "active" }.map(parse).sorted(by: order)
-        let suppressed = response.lazy.filter { $0.status?.state == "suppressed" }.prefix(SnapshotMerge.alertLimit).map(parse)
-        return SourceResult(alerts: alerts, suppressedAlerts: Array(suppressed))
+        var active: [String: Alert] = [:]
+        var suppressed: [String: Alert] = [:]
+        for raw in response {
+            let muted = raw.status?.mutedBy?.isEmpty == false
+            let state = raw.status?.state ?? "active"
+            if state == "active", !muted {
+                let alert = parse(raw)
+                active[alert.id] = alert
+                suppressed.removeValue(forKey: alert.id)
+            } else if (state == "suppressed" || muted), suppressed.count < SnapshotMerge.alertLimit {
+                let alert = parse(raw)
+                if active[alert.id] == nil { suppressed[alert.id] = alert }
+            }
+        }
+        return SourceResult(alerts: active.values.sorted(by: order), suppressedAlerts: Array(suppressed.values))
     }
 
     /// Worst first, then longest-firing first: the thing that needs attention sits on top.
     static func order(_ a: Alert, _ b: Alert) -> Bool {
         if a.severity != b.severity { return a.severity < b.severity }
         if a.activeAt != b.activeAt { return (a.activeAt ?? .distantFuture) < (b.activeAt ?? .distantFuture) }
-        return a.name < b.name
+        return (a.name, a.id) < (b.name, b.id)
     }
 
     private static func alert(labels: [String: String], annotations: [String: String], activeAt: String?, fingerprint: String?, url: String?) -> Alert {

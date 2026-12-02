@@ -215,6 +215,31 @@ import Testing
 }
 
 extension CoreTests {
+    @Test("Threshold round trips preserve precision and reject grouped text (#47, #90)") func thresholds() throws {
+        let value = 12.345
+        let displayed = PinnedQuery.Unit.none.format(value)
+        #expect(displayed == "12.3")
+        #expect(try PinnedQuery.parseThreshold(displayed, current: value) == value)
+        #expect(try PinnedQuery.parseThreshold("1,5", current: value) == 1.5)
+        #expect(try PinnedQuery.parseThreshold("1.5", current: value) == 1.5)
+        #expect(try PinnedQuery.parseThreshold("", current: value) == nil)
+        for invalid in ["5.000.000", "5k", "1 000", "1.234,56"] {
+            #expect(throws: PinnedQuery.ThresholdError.invalidNumber) {
+                try PinnedQuery.parseThreshold(invalid, current: value)
+            }
+        }
+    }
+
+    @Test("Plan resets beyond six days show a date (#88)") func distantResets() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let today = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        #expect(Format.resets(today.addingTimeInterval(3 * 86400), now: today, calendar: calendar) == "resets Fri 00:00")
+        #expect(Format.resets(today.addingTimeInterval(6 * 86400), now: today, calendar: calendar) == "resets 7 Dec 00:00")
+        let nextDay = today.addingTimeInterval(86400)
+        #expect(Format.resets(nextDay.addingTimeInterval(20 * 86400), now: nextDay, calendar: calendar) == "resets 22 Dec 00:00")
+    }
+
     @Test("Huge and non-finite values format without trapping (#45)") func hugeValues() {
         for unit in PinnedQuery.Unit.allCases {
             for value in [1e19, -1e19, 9.3e33, .infinity, -.infinity, .nan] {

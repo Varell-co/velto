@@ -16,7 +16,7 @@ public enum ClaudeStatusLine {
             guard let window = value as? [String: Any], let used = (window["used_percentage"] as? NSNumber)?.doubleValue else { return nil }
             return PlanWindow(id: key, minutes: knownWindows[key], usedPercent: used, resetsAt: date(window["resets_at"]))
         }
-        .sorted { ($0.minutes ?? .max, $0.id) < ($1.minutes ?? .max, $1.id) }
+        .sorted(by: windowOrder)
         return windows.isEmpty ? nil : PlanUsage(windows: windows, observedAt: now)
     }
 
@@ -27,35 +27,61 @@ public enum ClaudeStatusLine {
     }
 
     /// What Velto prints when there is no command to wrap, or it failed: "Claude 5h 68% · wk 21%".
-    public static func fallbackLine(_ usage: PlanUsage?) -> String {
-        guard let usage, !usage.windows.isEmpty else { return "Claude" }
-        return "Claude " + usage.windows.map { "\($0.shortLabel) \(Int($0.usedPercent.rounded()))%" }.joined(separator: " · ")
+    public static func fallbackLine(_ usage: PlanUsage?, now: Date = Date()) -> String {
+        let windows = openWindows(usage, now: now)
+        guard !windows.isEmpty else { return "Claude" }
+        return "Claude " + windows.map { "\($0.shortLabel) \(PinnedQuery.Unit.whole($0.usedPercent))%" }.joined(separator: " · ")
+    }
+
+    private static func openWindows(_ usage: PlanUsage?, now: Date) -> [PlanWindow] {
+        (usage?.windows ?? []).filter { ($0.resetsAt ?? .distantFuture) > now }.sorted(by: windowOrder)
+    }
+
+    private static func windowOrder(_ lhs: PlanWindow, _ rhs: PlanWindow) -> Bool {
+        (lhs.minutes ?? .max, lhs.id) < (rhs.minutes ?? .max, rhs.id)
     }
 
     /// Saves the limits (when they changed), runs `then` with the same stdin, and returns what to print.
     /// The wrapped command gets `timeout` seconds; when it fails, times out or prints nothing, Velto's own
     /// line stands in, so the status line never goes blank.
-    public static func run(stdin: Data, then command: String?, usageURL: URL, timeout: TimeInterval = 2) async -> String {
-        let saved = (try? Data(contentsOf: usageURL)).flatMap { try? Store.decoder.decode(PlanUsage.self, from: $0) }
-        var usage = parse(stdin: stdin)
-        if var fresh = usage {
-            // A window Claude Code stopped sending (it drops one once it resets) keeps its last value;
-            // the reset rule turns it to 0 % in the app.
-            fresh.windows += (saved?.windows ?? []).filter { old in !fresh.windows.contains { $0.id == old.id } }
-            usage = fresh
-            // Same numbers: leave the file alone, but refresh it once a minute so "updated … ago" stays honest.
-            if saved?.windows != fresh.windows || fresh.observedAt.timeIntervalSince(saved?.observedAt ?? .distantPast) > 60 {
-                try? Store.writeData(Store.encoder.encode(fresh), to: usageURL)
-            }
-        } else {
-            usage = saved
-        }
+    public static func run(stdin: Data, then command: String?, usageURL: URL, timeout: TimeInterval = 2,
+                           now: Date = Date()) async -> String {
+        let usage = currentUsage(stdin: stdin, usageURL: usageURL, now: now)
         if let command, !command.trimmingCharacters(in: .whitespaces).isEmpty,
            let output = try? await Shell.execute(["/bin/sh", "-c", command], loginShell: false, timeout: timeout, input: stdin),
            !output.timedOut, output.status == 0, !output.stdout.isEmpty {
             return output.stdout
         }
-        return fallbackLine(usage)
+        return fallbackLine(usage, now: now)
+    }
+
+    private static func currentUsage(stdin: Data, usageURL: URL, now: Date) -> PlanUsage? {
+        let incoming = openWindows(parse(stdin: stdin, now: now), now: now)
+        guard !incoming.isEmpty else { return ClaudePlan.load(usageURL) }
+        let lock = InstanceLock.acquire(at: usageURL.appendingPathExtension("lock"), waiting: true)
+        return withExtendedLifetime(lock) {
+            let saved = ClaudePlan.load(usageURL)
+            var windows = Dictionary(openWindows(saved, now: now).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var acceptedChange = false
+            var rejectedLower = false
+            for window in incoming {
+                if let old = windows[window.id], old.resetsAt == window.resetsAt, old.usedPercent > window.usedPercent {
+                    rejectedLower = true
+                    continue
+                }
+                if windows[window.id] != window { acceptedChange = true }
+                windows[window.id] = window
+            }
+            let merged = PlanUsage(windows: windows.values.sorted(by: windowOrder),
+                                   observedAt: acceptedChange || !rejectedLower ? now : saved?.observedAt ?? now)
+            // Same readings still refresh once a minute. A lower reading for the same window cannot refresh them.
+            let changed = saved?.windows != merged.windows
+            let refreshed = merged.observedAt.timeIntervalSince(saved?.observedAt ?? .distantPast) > 60
+            if lock != nil, changed || refreshed {
+                try? Store.writeData(Store.encoder.encode(merged), to: usageURL)
+            }
+            return merged
+        }
     }
 
     /// `'it'\''s'`: safe to paste into `sh -c`.

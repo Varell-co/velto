@@ -1,8 +1,45 @@
 import Foundation
+import os
 import Testing
 @testable import VeltoCore
 
 @Suite struct ProbeTests {
+    @Test("Successful shell output survives login-shell noise (#12)") func shellNoise() async throws {
+        let output = try await Shell.run(
+            ["/bin/sh", "-c", "echo 'command not found: pyenv' >&2; echo ready"], loginShell: false
+        )
+        #expect(output == "ready")
+        do {
+            _ = try await Shell.run(["/bin/sh", "-c", "exit 127"], loginShell: false)
+            Issue.record("Exit 127 must fail")
+        } catch FetchError.notInstalled {
+            // Expected for a missing command.
+        }
+    }
+
+    @Test("CPU sampling is independent per source (#101)") func sourceCPUSampling() async {
+        let sampler = CPUSampler()
+        let sourceA = UUID()
+        let sourceB = UUID()
+        let ticksA = OSAllocatedUnfairLock(initialState: [[UInt32(100), 0, 0, 0], [0, 0, 0, 0]])
+        let ticksB = OSAllocatedUnfairLock(initialState: [[UInt32(0), 0, 100, 0], [0, 0, 0, 0]])
+        #expect(await sampler.percent(for: sourceA) { ticksA.withLock { $0.popLast() ?? [0, 0, 0, 0] } } == 100)
+        #expect(await sampler.percent(for: sourceA) { nil } == 100)
+        #expect(await sampler.percent(for: sourceB) { ticksB.withLock { $0.popLast() ?? [0, 0, 0, 0] } } == 0)
+    }
+
+    @Test("Top processes sort by resident memory (#82)") func sortTopMemory() {
+        let output = """
+        %CPU RSS COMM
+          90 200 b
+          30 100 c
+           5  10 d
+           1 800 a
+        """
+        #expect(ThisMac.topProcesses(psOutput: output, by: .memory) == "Top: a 819 KB · b 205 KB · c 102 KB")
+        #expect(ThisMac.topProcesses(psOutput: output, by: .cpu) == "Top: b 90% · c 30% · d 5%")
+    }
+
     @Test("Probes and target health") func probes() async throws {
         var probes = Source(name: "lab", kind: .probes)
         #expect(!probes.isComplete && probes.alertsURL() == nil, "probes without targets are incomplete")

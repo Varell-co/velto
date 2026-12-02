@@ -90,26 +90,42 @@ public struct PinnedQuery: Codable, Identifiable, Hashable, Sendable {
 
     public var displayName: String { name.isEmpty ? query : name }
 
+    public enum ThresholdError: Error { case invalidNumber }
+
+    public static func parseThreshold(_ input: String, current: Double?) throws -> Double? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return nil }
+        if let current, text == Unit.none.format(current) { return current }
+        guard text.range(of: #"^[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$"#, options: .regularExpression) != nil,
+              let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite else {
+            throw ThresholdError.invalidNumber
+        }
+        return value
+    }
+
     /// Strictly past a threshold is bad: "crit above 0" fires at 1, "crit below 7" fires at 6.9.
     public func evaluate(_ value: Double?) -> (CheckState, String) {
-        guard let value, value.isFinite else { return (.unknown, "no data") }
+        guard let value, !value.isNaN else { return (.unknown, "no data") }
         func past(_ threshold: Double?) -> Bool {
             guard let threshold else { return false }
             return direction == .above ? value > threshold : value < threshold
         }
         let state: CheckState = past(crit) ? .crit : past(warn) ? .warn : .ok
-        return (state, unit.format(value))
+        let display = value.isInfinite ? (value.sign == .minus ? "-inf" : "inf") : unit.format(value)
+        return (state, display)
     }
 
     /// The worst value of a vector by this query's direction: the highest when high is bad.
     public func worst(of values: [Double]) -> Double? {
-        let finite = values.filter(\.isFinite)
-        return direction == .above ? finite.max() : finite.min()
+        let defined = values.filter { !$0.isNaN }
+        return direction == .above ? defined.max() : defined.min()
     }
 
     public func check(value: Double?) -> Check {
         let (state, display) = evaluate(value)
-        return Check(id: id.uuidString, name: displayName, value: value, display: display, state: state)
+        // JSON carries the display and state even when there is no representable numeric value.
+        let numeric = value.flatMap { $0.isFinite ? $0 : nil }
+        return Check(id: id.uuidString, name: displayName, value: numeric, display: display, state: state)
     }
 
     public func check(error: String) -> Check {

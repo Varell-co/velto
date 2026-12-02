@@ -136,6 +136,11 @@ extension SourceKind {
 
 /// Small helpers for user-typed URLs.
 public enum URLText {
+    static func dropQueryAndFragment(_ value: String) -> String {
+        guard let end = value.firstIndex(where: { $0 == "?" || $0 == "#" }) else { return value }
+        return String(value[..<end])
+    }
+
     /// Whitespace and trailing slashes removed.
     public static func trimmed(_ value: String) -> String {
         var text = value.trimmingCharacters(in: .whitespacesAndNewlines)

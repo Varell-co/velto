@@ -21,7 +21,7 @@ public struct ThisMac: Integration {
         let settings = source.thisMac
         var checks: [Check] = []
         if settings.cpu.enabled {
-            var check = Self.cpuCheck(await CPUSampler.shared.percent(), settings: settings.cpu)
+            var check = Self.cpuCheck(await CPUSampler.shared.percent(for: source.id), settings: settings.cpu)
             if check.state.isBreach { check.message = await Self.top(.cpu) }
             checks.append(check)
         }
@@ -107,16 +107,18 @@ public struct ThisMac: Integration {
 
     public enum Ranking: Sendable { case cpu, memory }
 
-    /// "Top: Xcode 180% · Safari 45% · mds_stores 30%" from `ps -Aceo pcpu,rss,comm`, already sorted.
+    /// "Top: Xcode 180% · Safari 45% · mds_stores 30%" from `ps -Aceo pcpu,rss,comm`.
     /// Command names may contain spaces, so everything after the second column is the name.
     public static func topProcesses(psOutput: String, by ranking: Ranking) -> String? {
-        let rows = psOutput.split(separator: "\n").dropFirst().compactMap { line -> String? in
-            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard parts.count == 3, let cpu = Double(parts[0].replacingOccurrences(of: ",", with: ".")), let rss = Double(parts[1]) else { return nil }
+        let rows = psOutput.split(separator: "\n").dropFirst().compactMap { line -> (metric: Double, text: String)? in
+            let parts = line.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+            guard parts.count == 3, let cpu = Double(parts[0].replacingOccurrences(of: ",", with: ".")),
+                  let rss = Double(parts[1]), cpu.isFinite, rss.isFinite else { return nil }
             let name = parts[2].trimmingCharacters(in: .whitespaces)
-            return ranking == .cpu ? "\(name) \(Int(cpu.rounded()))%" : "\(name) \(PinnedQuery.Unit.bytes.format(rss * 1024))"
+            if ranking == .cpu { return (cpu, "\(name) \(PinnedQuery.Unit.whole(cpu))%") }
+            return (rss, "\(name) \(PinnedQuery.Unit.bytes.format(rss * 1024))")
         }
-        return rows.isEmpty ? nil : "Top: " + rows.prefix(3).joined(separator: " · ")
+        return rows.isEmpty ? nil : "Top: " + rows.sorted { $0.metric > $1.metric }.prefix(3).map(\.text).joined(separator: " · ")
     }
 
     // MARK: Readers
@@ -166,7 +168,7 @@ public struct ThisMac: Integration {
 
     /// The three busiest processes. A failing `ps` leaves the message empty rather than failing the check.
     static func top(_ ranking: Ranking) async -> String? {
-        let output = try? await Shell.run(["/bin/ps", "-Aceo", "pcpu,rss,comm", ranking == .cpu ? "-r" : "-m"], loginShell: false, timeout: 5)
+        let output = try? await Shell.run(["/bin/ps", "-Aceo", "pcpu,rss,comm"], loginShell: false, timeout: 5)
         return output.flatMap { topProcesses(psOutput: $0, by: ranking) }
     }
 }
@@ -175,15 +177,27 @@ public struct ThisMac: Integration {
 /// The first call samples for one second.
 actor CPUSampler {
     static let shared = CPUSampler()
-    private var previous: [UInt32]?
+    private struct Sample {
+        let ticks: [UInt32]
+        let time: ContinuousClock.Instant
+        let percent: Double?
+    }
+    private var previous: [UUID: Sample] = [:]
 
-    func percent() async -> Double? {
-        if previous == nil {
-            previous = ThisMac.cpuTicks()
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+    func percent(for sourceID: UUID, ticks: @Sendable () -> [UInt32]? = { ThisMac.cpuTicks() }) async -> Double? {
+        let baseline: [UInt32]
+        if let sample = previous[sourceID] {
+            if sample.time.duration(to: .now) < .seconds(1), let percent = sample.percent { return percent }
+            baseline = sample.ticks
+        } else {
+            guard let initial = ticks() else { return nil }
+            baseline = initial
+            do { try await Task.sleep(for: .seconds(1)) }
+            catch { return nil }
         }
-        guard let current = ThisMac.cpuTicks() else { return nil }
-        defer { previous = current }
-        return previous.flatMap { ThisMac.cpuPercent(previous: $0, current: current) }
+        guard let current = ticks() else { return nil }
+        let percent = ThisMac.cpuPercent(previous: baseline, current: current)
+        previous[sourceID] = Sample(ticks: current, time: .now, percent: percent)
+        return percent
     }
 }

@@ -534,12 +534,21 @@ public struct Alert: Codable, Hashable, Identifiable, Sendable {
 }
 
 extension Source {
-    /// The Grafana root that `/d/<uid>` links hang off: the dashboard link's host, or a Grafana source's own URL.
+    /// Keep a reverse proxy's sub-path when generating Grafana dashboard links.
     public var grafanaBase: String? {
-        if let link = URL(string: linkURL), let scheme = link.scheme, let host = link.host {
-            return "\(scheme)://\(host)" + (link.port.map { ":\($0)" } ?? "")
+        let sourceRoot = kind == .grafana ? baseURL : nil
+        guard let link = URLComponents(string: linkURL), let scheme = link.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", let host = link.host, !host.isEmpty else { return sourceRoot }
+        if let sourceRoot, URL(string: sourceRoot)?.host?.lowercased() == host.lowercased() { return sourceRoot }
+        var root = URLComponents()
+        root.scheme = scheme
+        root.host = host
+        root.port = link.port
+        let path = link.percentEncodedPath
+        if let route = path.range(of: #"/(?:alerting|d)(?:/|$)"#, options: .regularExpression) {
+            root.percentEncodedPath = String(path[..<route.lowerBound])
         }
-        return kind == .grafana ? baseURL : nil
+        return root.string
     }
 
     public func dashboardURL(for alert: Alert) -> URL? {

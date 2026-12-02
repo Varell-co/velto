@@ -46,6 +46,7 @@ public enum CodexLog {
         let primary: Window?
         let secondary: Window?
         let plan_type: String?
+        let limit_id: String?
     }
     private struct Window: Decodable {
         let used_percent: Double
@@ -59,7 +60,8 @@ public enum CodexLog {
         guard line.contains("\"token_count\""), line.contains("\"rate_limits\""),
               let decoded = try? JSONDecoder().decode(Line.self, from: Data(line.utf8)),
               decoded.type == "event_msg", decoded.payload?.type == "token_count",
-              let limits = decoded.payload?.rate_limits else { return nil }
+              let limits = decoded.payload?.rate_limits,
+              limits.limit_id == nil || limits.limit_id == "codex" else { return nil }
         let windows = [("primary", limits.primary), ("secondary", limits.secondary)].compactMap { id, window in
             window.map { PlanWindow(id: id, minutes: $0.window_minutes, usedPercent: $0.used_percent,
                                     resetsAt: $0.resets_at.map(Date.init(timeIntervalSince1970:))) }

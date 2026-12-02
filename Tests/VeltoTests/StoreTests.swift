@@ -5,6 +5,18 @@ import Testing
 
 extension VeltoHome {
     @Suite struct StoreTests {
+        @Test("Grafana dashboards preserve reverse-proxy paths (#78)") func grafanaDashboardRoot() {
+            let alert = Alert(id: "alert", name: "Alert", severity: .warning,
+                              annotations: ["__dashboardUid__": "abc", "__panelId__": "4"])
+            let link = "https://ops.example.com/grafana/alerting/list?view=state"
+            let source = Source(kind: .grafana, url: "https://ops.example.com/grafana", linkURL: link)
+            #expect(source.dashboardURL(for: alert)?.absoluteString == "https://ops.example.com/grafana/d/abc?viewPanel=4")
+            let external = Source(kind: .prometheus, url: "https://prom.example.com", linkURL: link)
+            #expect(external.dashboardURL(for: alert)?.absoluteString == "https://ops.example.com/grafana/d/abc?viewPanel=4")
+            let dashboardLink = Source(kind: .prometheus, linkURL: "https://ops.example.com:8443/grafana/d/old")
+            #expect(dashboardLink.dashboardURL(for: alert)?.absoluteString == "https://ops.example.com:8443/grafana/d/abc?viewPanel=4")
+        }
+
         @Test("#24: saving identical snapshot bytes leaves the modification time alone") func unchangedSnapshot() throws {
             try VeltoHome.withTemporaryHome {
                 let snap = snapshot([ok(prod, [critical])])

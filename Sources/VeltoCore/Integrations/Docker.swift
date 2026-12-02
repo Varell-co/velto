@@ -51,6 +51,7 @@ public struct Docker: Integration {
     static func run(_ arguments: [String], timeout: TimeInterval) async throws -> String {
         let output = try await Shell.execute(arguments, loginShell: true, timeout: timeout)
         if output.timedOut { throw FetchError.unavailable("docker timed out after \(Int(timeout))s") }
+        if output.status == 0 { return output.stdout }
         if output.status == 127 || output.stderr.contains("command not found") { throw FetchError.notInstalled(notFound) }
         if output.stderr.contains("Cannot connect to the Docker daemon") || output.stderr.contains("Is the docker daemon running")
             || output.stderr.contains("docker daemon is not running")
@@ -58,11 +59,8 @@ public struct Docker: Integration {
             || output.stderr.contains("failed to connect to the docker API") {
             throw FetchError.unavailable("Docker isn't running")
         }
-        guard output.status == 0 else {
-            let detail = output.stderr.split(whereSeparator: \.isNewline).last.map { ": " + $0.prefix(120) } ?? ""
-            throw FetchError.unavailable("docker failed (exit \(output.status))\(detail)")
-        }
-        return output.stdout
+        let detail = output.stderr.split(whereSeparator: \.isNewline).last.map { ": " + $0.prefix(120) } ?? ""
+        throw FetchError.unavailable("docker failed (exit \(output.status))\(detail)")
     }
 
     // MARK: Finding the CLI

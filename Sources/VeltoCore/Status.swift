@@ -283,6 +283,10 @@ public enum Format {
     public static func until(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if date >= Mute.resolvedEnd { return "resolved" }
         if calendar.isDate(date, inSameDayAs: now) { return clock(date, calendar: calendar) }
+        return datedClock(date, now: now, calendar: calendar)
+    }
+
+    private static func datedClock(_ date: Date, now: Date, calendar: Calendar) -> String {
         let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         if date.timeIntervalSince(now) < 6 * 86400 {
             return "\(days[(calendar.component(.weekday, from: date) - 1) % 7]) \(clock(date, calendar: calendar))"
@@ -303,10 +307,7 @@ public enum Format {
             let h = minutes / 60, m = minutes % 60
             return "resets in " + (h == 0 ? "\(m) m" : m == 0 ? "\(h) h" : "\(h) h \(m) m")
         }
-        // English day names like the rest of Velto's output, whatever the system language.
-        let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        let weekday = calendar.component(.weekday, from: date)
-        return "resets \(days[(weekday - 1) % 7]) \(clock(date, calendar: calendar))"
+        return "resets " + datedClock(date, now: now, calendar: calendar)
     }
 
     public static func count(_ n: Int, _ singular: String) -> String { "\(n) \(singular)\(n == 1 ? "" : "s")" }
