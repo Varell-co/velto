@@ -276,6 +276,13 @@ public struct PulseImport {
         }
     }
 
+    /// Only accepted sources can bring credentials into the Keychain.
+    public func added(existing: [Source]) -> (sources: [Source], secrets: [UUID: String]) {
+        let sources = Backup.unconfigured(config.sources, existing: existing)
+        let ids = Set(sources.map(\.id))
+        return (sources, secrets.filter { ids.contains($0.key) })
+    }
+
     private static func stripComment(_ line: String) -> String {
         var quote: Character?
         var escaped = false

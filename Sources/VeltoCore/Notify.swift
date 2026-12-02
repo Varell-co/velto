@@ -199,30 +199,65 @@ public enum Backup {
             || source.requires?.command?.isEmpty == false
     }
 
-    /// Sources from a backup that aren't configured yet, matched by id or endpoint settings. Accepts a
+    /// Sources from a backup that aren't configured yet, matched by id or source settings. Accepts a
     /// backup file or a whole config.json. Sources that `needsReview` come back disabled.
     public static func sources(from data: Data, existing: [Source]) throws -> [Source] {
-        var decoded: [Source]
+        let decoded: [Source]
         if let file = try? Store.decoder.decode(File.self, from: data) { decoded = file.sources }
         else { decoded = try Store.decoder.decode(Config.self, from: data).sources }
         // Same rules as a source saved from the CLI, so a hand-edited backup can't bring in foreign settings.
-        decoded = decoded.map { $0.normalized() }
-        func endpointKey(_ source: Source) -> [String] {
-            let uid = source.kind == .grafana && source.datasourceUID.isEmpty ? "grafana" : source.datasourceUID
-            return [source.kind.rawValue, source.url, source.orgID, uid]
-        }
-        var ids = Set(existing.map(\.id))
-        var endpoints = Set(existing.filter { !$0.url.isEmpty }.map(endpointKey))
-        return decoded.filter { source in
-            let endpoint = endpointKey(source)
-            guard !ids.contains(source.id), source.url.isEmpty || !endpoints.contains(endpoint) else { return false }
-            ids.insert(source.id)
-            if !source.url.isEmpty { endpoints.insert(endpoint) }
-            return true
-        }.map { source in
+        return unconfigured(decoded.map { $0.normalized() }, existing: existing).map { source in
             var source = source
             if needsReview(source) { source.enabled = false }
             return source
+        }
+    }
+
+    /// Keep distinct entries in one file, except repeated ids and kinds that read the same local data.
+    static func unconfigured(_ incoming: [Source], existing: [Source]) -> [Source] {
+        var ids = Set(existing.map(\.id))
+        var known = Set(existing.map { Identity($0.normalized()) })
+        return incoming.filter { source in
+            let identity = Identity(source.normalized())
+            guard !known.contains(identity), ids.insert(source.id).inserted else { return false }
+            if identity.kind == .thisMac || identity.kind.isPlan { known.insert(identity) }
+            return true
+        }
+    }
+
+    private struct Identity: Hashable {
+        let kind: SourceKind
+        var url = "", orgID = "", datasourceUID = "", username = "", dockerContext = ""
+        var command = "", commandName = ""
+        var repos: [String] = []
+        var probes: [Probe] = []
+        var queries: [PinnedQuery] = []
+        var watchTargets = false
+
+        init(_ source: Source) {
+            kind = source.kind
+            guard kind != .thisMac, !kind.isPlan else { return }
+            url = source.url
+            orgID = source.orgID
+            datasourceUID = kind == .grafana && source.datasourceUID.isEmpty ? "grafana" : source.datasourceUID
+            username = source.username
+            dockerContext = source.dockerContext
+            command = source.command
+            if kind == .command { commandName = source.name }
+            repos = source.repos
+            watchTargets = source.watchTargets
+            // Equivalent probes and queries can have different ids on different Macs.
+            let ignoredID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+            probes = source.probes.map {
+                var probe = $0
+                probe.id = ignoredID
+                return probe
+            }
+            queries = source.queries.map {
+                var query = $0
+                query.id = ignoredID
+                return query
+            }
         }
     }
 }

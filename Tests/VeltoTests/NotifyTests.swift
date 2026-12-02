@@ -204,6 +204,36 @@ import Testing
     }
 }
 
+@Suite struct BackupIdentityTests {
+    @Test("#58: backup imports one source per local data kind") func perMachine() throws {
+        let mac = Source(kind: .thisMac)
+        let otherMac = Source(kind: .thisMac)
+        let plan = Source(kind: .chatGPTPlan)
+        let otherPlan = Source(kind: .chatGPTPlan)
+        let backup = try Backup.export([otherMac, plan, otherPlan])
+        #expect(try Backup.sources(from: backup, existing: [mac]).map(\.id) == [plan.id])
+
+        let local = Source(kind: .docker)
+        let remote = Source(kind: .docker, dockerContext: "remote")
+        let sameContext = Source(kind: .docker, dockerContext: "remote")
+        let dockerBackup = try Backup.export([remote, local])
+        #expect(try Backup.sources(from: dockerBackup, existing: [sameContext]).map(\.id) == [local.id])
+    }
+
+    @Test("#116: backup keeps sources with different repos at a shared URL") func sharedEndpoint() throws {
+        let personal = Source(name: "Personal", kind: .githubActions, url: "https://api.github.com", repos: ["a/x", "a/y"])
+        let work = Source(name: "Work", kind: .githubActions, url: personal.url, repos: ["corp/api"])
+        let backup = try Backup.export([personal, work])
+        #expect(try Backup.sources(from: backup, existing: []).map(\.id) == [personal.id, work.id])
+        #expect(try Backup.sources(from: backup, existing: [personal]).map(\.id) == [work.id])
+
+        var copy = personal
+        copy.id = UUID()
+        copy.name = "Copy"
+        #expect(try Backup.sources(from: try Backup.export([copy]), existing: [personal]).isEmpty)
+    }
+}
+
 @Suite struct ReminderSeedTests {
     var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }
     func at(_ h: Int, _ m: Int) -> Date { utc.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: h, minute: m))! }

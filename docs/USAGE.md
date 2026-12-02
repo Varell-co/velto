@@ -8,7 +8,7 @@
 
 Allow Velto notifications in macOS System Settings if you want to be notified when an alert starts firing. Velto imports sources from `~/.config/pulse/config.toml` on first launch if you previously used Pulse.
 
-To import later, use **Settings → Pulse → Import**. The import carries over Mimir Alertmanager tenants, command sources, availability checks, badge counting and Explore settings. Sources with a source command or an availability command arrive switched off. Review the commands in the source editor before enabling them. Settings lists any options the import could not carry over.
+To import later, use **Settings → Pulse → Import**. The import carries over Mimir Alertmanager tenants, command sources, availability checks, badge counting and Explore settings. It skips sources you already have and moves inline credentials for newly imported sources into the Keychain. Sources with a source command or an availability command arrive switched off. Review the commands in the source editor before enabling them. Settings lists any options the import could not carry over.
 
 ## Sources
 
@@ -226,7 +226,7 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 - **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** checks every source. Each source updates the menu and the snapshot as soon as its check finishes. Velto treats cached results dated in the future as stale after a backward clock change.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
 - **Reorder** with Move Up and Move Down in the right-click menu. The order applies to the menu and `velto alerts`.
-- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`. Imported sources with a token command, a command source's command, an availability command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
+- **Backup** in Settings exports sources as JSON and accepts a backup or `config.json` on another Mac. Tokens and passwords stay in the Keychain. Import skips matching sources already configured, and keeps distinct sources that share a URL, such as GitHub sources watching different repositories. This Mac and each plan source are imported once per Mac. Sources that run a command or use **Skip TLS verification** arrive switched off. Review those settings before turning the source on.
 
 ## Work and home
 

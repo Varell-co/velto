@@ -330,17 +330,17 @@ Dependencies: Phase 8 (also keeps #43 from Phase 2)
 #58 and #116 are fixed in one `Backup.sources` change with one identity key; the rule from #43 (token-command sources import disabled) must survive it. #56 cleans import Keychain orphans and shares the url+orgID key flaw with #116; #57 is independent in `PulseImport`.
 
 **Tasks**:
-- [ ] #58 **Backup import duplicates per-machine sources** - `Notify.swift` `Backup.sources(from:existing:)`: for kinds with `!kind.needsURL` and one-per-machine (thisMac, claudePlan, chatGPTPlan) drop an incoming source when any existing or already-accepted source has the same kind. For other URL-less kinds compare identifying fields (dockerContext, repos, probes). Test: `Tests/VeltoTests/NotifyTests.swift` - existing [thisMac id A], import file with thisMac id B plus claudePlan: expect only claudePlan returned.
-- [ ] #116 **Backup import drops sources sharing kind+URL** - `Notify.swift` `Backup.sources(from:existing:)`: remove the `endpoints.insert` inside the filter (no dedupe within one file); match existing by id or by whole source minus id (kind, url, orgID, repos, username, dockerContext, probes, queries). Optionally report skipped names. Test: `Tests/VeltoTests/NotifyTests.swift` - empty existing, two GitHub sources same URL, different repos: both returned; identical copy of existing is skipped.
-- [ ] #56 **Pulse import leaks Keychain secrets of dropped duplicates** - `Monitor.swift` `Monitor.importFromPulse`: compute `added` first (key kind+url+orgID), then write `result.secrets[source.id]` only for added sources. Test: `Tests/VeltoTests/StoreTests.swift` - extract duplicate filter into a Core helper; with an existing url+orgID+kind match, the helper returns no sources so no secret id is kept; a different kind on same URL is kept.
-- [ ] #57 **Pulse TOML stripComment mishandles literal strings and escaped quotes** - `Store.swift` `PulseImport.stripComment`: track the opening quote char (' or "), skip the char after a backslash inside basic strings, and treat # as a comment only outside any string. Test: `Tests/VeltoTests/StoreTests.swift` - `bearer_token = 'ab#cd'` yields `ab#cd`; `password = "a\"#b" # c` yields `a"#b`.
-- [ ] Every task above lands with its named test in the same commit (Swift Testing, `Tests/VeltoTests`); the test fails before the change
-- [ ] Update `docs/USAGE.md` / README where behaviour changes
+- [x] #58 **Backup import duplicates per-machine sources** - `Notify.swift` `Backup.sources(from:existing:)`: for kinds with `!kind.needsURL` and one-per-machine (thisMac, claudePlan, chatGPTPlan) drop an incoming source when any existing or already-accepted source has the same kind. For other URL-less kinds compare identifying fields (dockerContext, repos, probes). Test: `Tests/VeltoTests/NotifyTests.swift` - existing [thisMac id A], import file with thisMac id B plus claudePlan: expect only claudePlan returned.
+- [x] #116 **Backup import drops sources sharing kind+URL** - `Notify.swift` `Backup.sources(from:existing:)`: remove the `endpoints.insert` inside the filter (no dedupe within one file); match existing by id or by whole source minus id (kind, url, orgID, repos, username, dockerContext, probes, queries). Optionally report skipped names. Test: `Tests/VeltoTests/NotifyTests.swift` - empty existing, two GitHub sources same URL, different repos: both returned; identical copy of existing is skipped.
+- [x] #56 **Pulse import leaks Keychain secrets of dropped duplicates** - `Monitor.swift` `Monitor.importFromPulse`: compute `added` first (key kind+url+orgID), then write `result.secrets[source.id]` only for added sources. Test: `Tests/VeltoTests/StoreTests.swift` - extract duplicate filter into a Core helper; with an existing url+orgID+kind match, the helper returns no sources so no secret id is kept; a different kind on same URL is kept.
+- [x] #57 **Pulse TOML stripComment mishandles literal strings and escaped quotes** - `Store.swift` `PulseImport.stripComment`: track the opening quote char (' or "), skip the char after a backslash inside basic strings, and treat # as a comment only outside any string. Test: `Tests/VeltoTests/StoreTests.swift` - `bearer_token = 'ab#cd'` yields `ab#cd`; `password = "a\"#b" # c` yields `a"#b`. Already fixed in 3743875. Added regression coverage from PR #184.
+- [x] Every task above lands with its named test in the same commit (Swift Testing, `Tests/VeltoTests`); tests for newly fixed behaviour fail before the change
+- [x] Update `docs/USAGE.md` / README where behaviour changes
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
-- [ ] Each closed issue gets a comment naming the commit and the test
+- [x] `swift build` passes
+- [x] `swift test` passes
+- [ ] Each closed issue gets a comment naming the commit and the test — closed via Fixes trailers on push
 
 ### Phase 10: CLI and editor polish
 
@@ -407,6 +407,8 @@ During implementation, document user feedback, problems, and decisions here.
 - Phase 7: Standalone Alertmanager reads all alert groups and keeps muted alerts in the suppressed set. If an alert is active in any group, it stays active. Grafana continues to use its flat alerts endpoint.
 - Phase 7: Pinned-query infinities retain their display and threshold result in snapshots. The optional JSON numeric value is omitted because JSON numbers cannot encode infinity.
 - Phase 8 incorporates PRs #159, #164, #167, #174, #183, #187 and #189. The #174 event-stream fixture sends 200 headers and a partial body, then holds the connection open for 15 s. It passes without waiting for the full body. URLSession can still delay reporting the status when the server stalls before sending any body bytes.
+
+- Phase 9 incorporates PRs #177, #182 and #184. Backup and Pulse share duplicate detection, including Grafana data source UIDs. Pulse passes only the credentials of accepted sources to the Keychain. The existing TOML parser already handles quoted hashes, and the new test verifies the decoded password.
 
 ## References
 

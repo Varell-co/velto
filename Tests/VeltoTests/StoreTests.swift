@@ -109,6 +109,54 @@ extension VeltoHome {
             ])
         }
 
+        @Test("#56: Pulse keeps credentials only for accepted sources") func pulseImportSecrets() throws {
+            let result = PulseImport(toml: """
+            [[sources]]
+            kind = "mimir"
+            url = "https://metrics.example.com"
+            org_id = "team"
+            bearer_token = "metrics-token"
+
+            [[sources]]
+            kind = "mimir-alertmanager"
+            url = "https://metrics.example.com"
+            org_id = "team"
+            username = "me"
+            password = "alerts-password"
+            """)
+            let metrics = try #require(result.config.sources.first)
+            let alerts = try #require(result.config.sources.last)
+            let existing = Source(kind: .mimir, url: metrics.url, orgID: metrics.orgID)
+            #expect(result.secrets.count == 2)
+            let added = result.added(existing: [existing])
+            #expect(added.sources.map(\.id) == [alerts.id])
+            #expect(added.secrets == [alerts.id: "alerts-password"])
+            let repeated = result.added(existing: result.config.sources)
+            #expect(repeated.sources.isEmpty)
+            #expect(repeated.secrets.isEmpty)
+        }
+
+        @Test("#57: Pulse preserves hashes inside literal and escaped strings") func pulseImportQuotedHash() throws {
+            let result = PulseImport(toml: #"""
+            [[sources]]
+            kind = "prometheus"
+            url = "https://a.example.com"
+            bearer_token = 'ab#cd'
+
+            [[sources]]
+            kind = "prometheus"
+            url = "https://b.example.com"
+            username = 'me'
+            password = "a\"#b" # c
+            """#)
+            let literal = try #require(result.config.sources.first)
+            let escaped = try #require(result.config.sources.last)
+            #expect(result.config.sources.count == 2)
+            #expect(result.secrets[literal.id] == "ab#cd")
+            #expect(result.secrets[escaped.id] == "a\"#b")
+            #expect(result.notes.isEmpty)
+        }
+
         @Test("Pulse imports seven sources and names each setting left behind") func pulseForkImport() throws {
             let result = PulseImport(toml: #"""
             interval_secs = 60
