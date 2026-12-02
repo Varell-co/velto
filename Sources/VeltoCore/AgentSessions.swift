@@ -157,7 +157,16 @@ public enum AgentSessions {
 
     /// Runs `claude agents` in the login shell and adds what the session files and transcripts know.
     public static func load(home: URL = FileManager.default.homeDirectoryForCurrentUser, now: Date = Date()) async throws -> [AgentSession] {
-        let output = try await Shell.run(["claude", "agents", "--json", "--all"], loginShell: true, timeout: 10)
+        // Claude Code's own installer puts it in ~/.local/bin, which often only an interactive shell adds to PATH;
+        // a login shell can find an older copy (Homebrew) that lacks `agents --json`.
+        let native = ["\(home.path)/.local/bin/claude", "\(home.path)/.claude/local/claude"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        let claude = native.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" } ?? "claude"
+        let output: String
+        do { output = try await Shell.run([claude, "agents", "--json", "--all"], loginShell: true, timeout: 10) }
+        catch FetchError.unavailable(let message) where message.contains("unknown option") {
+            throw FetchError.unavailable("This Claude Code is too old for claude agents --json. Update it.")
+        }
         let folder = home.appendingPathComponent(".claude/sessions")
         var files: [Int32: SessionFile] = [:]
         for url in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
