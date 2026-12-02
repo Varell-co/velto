@@ -49,6 +49,7 @@ public enum CheckRound {
         /// Only when the user asked to hear about resolved alerts.
         case resolved([Item])
         case reminders([Item])
+        case checkBreaches(started: [Item], ended: [Item])
         case outages(down: [SourceSnapshot], up: [SourceSnapshot], withdraw: [SourceSnapshot])
     }
 
@@ -61,6 +62,8 @@ public enum CheckRound {
         var escalated: [Item] = []
         var suppressed: [Item] = []
         var checked: [SourceSnapshot] = []
+        var startedChecks: [Item] = []
+        var endedChecks: [Item] = []
         var events: [InfrastructureEvent] = []
         for index in state.snapshot.sources.indices {
             let previous = state.snapshot.sources[index]
@@ -73,9 +76,13 @@ public enum CheckRound {
                 state.eventBaselines[previous.id] = nil
                 continue
             }
-            state.snapshot.sources[index].pausedReason = nil
-            let merged = SnapshotMerge.merge(previous: state.snapshot.sources[index], result: result, now: now)
+            var merged = SnapshotMerge.merge(previous: previous, result: result, now: now)
+            merged.source.pausedReason = nil
             state.snapshot.sources[index] = merged.source
+            if current.notifyCheckBreaches {
+                startedChecks += merged.startedChecks.map { (merged.source, $0.alertDetails) }
+            }
+            endedChecks += merged.endedChecks.map { (merged.source, $0.alertDetails) }
             if case .success = result {
                 Snooze.endResolved(&state.config.mutes, source: merged.source)
                 let suppressedIDs = Set(merged.source.suppressedAlerts.map(\.id))
@@ -123,6 +130,10 @@ public enum CheckRound {
         if !new.isEmpty { effects.append(.newAlerts(new)) }
         let escalation = escalated.filter(notifiable)
         if !escalation.isEmpty { effects.append(.escalated(escalation)) }
+        let breaches = startedChecks.filter(notifiable)
+        if !breaches.isEmpty || !endedChecks.isEmpty {
+            effects.append(.checkBreaches(started: breaches, ended: endedChecks))
+        }
         if !resolved.isEmpty, config.notifyResolved { effects.append(.resolved(resolved)) }
         let remind = reminders.filter(notifiable)
         for item in remind { state.lastReminded[Reminders.key(item.source.id, item.alert.id)] = now }

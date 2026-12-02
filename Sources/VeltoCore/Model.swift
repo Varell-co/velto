@@ -59,6 +59,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var enabled: Bool
     /// Which of this source's alerts may notify. Counts and the menu are never affected.
     public var notify: NotifyLevel
+    public var notifyCheckBreaches: Bool
     /// Thresholds for every window of a Claude or ChatGPT plan source, in % used.
     public var planLimit: MetricSetting
     /// How often this source is checked, in seconds. Nil uses the interval in Settings.
@@ -81,7 +82,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
                 skipTLSVerify: Bool = false, linkURL: String = "", requires: NetworkCondition? = nil,
                 queries: [PinnedQuery] = [], watchTargets: Bool = false, probes: [Probe] = [],
                 thisMac: ThisMacSettings = ThisMacSettings(), dockerContext: String = "",
-                repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all,
+                repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all, notifyCheckBreaches: Bool = false,
                 planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil, command: String = "",
                 countInMenuBar: Bool = true, menuBarMinSeverity: Severity? = nil,
                 exploreURL: String = "", exploreDatasource: String = "", generatorBaseURL: String = "") {
@@ -97,6 +98,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         self.repos = repos
         self.enabled = enabled
         self.notify = notify
+        self.notifyCheckBreaches = notifyCheckBreaches
         self.planLimit = planLimit
         self.refreshSeconds = refreshSeconds
         self.command = command
@@ -132,6 +134,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         repos = c.lossy(String.self, forKey: .repos) ?? []
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         notify = c.lenient(NotifyLevel.self, forKey: .notify) ?? .all
+        notifyCheckBreaches = try c.decodeIfPresent(Bool.self, forKey: .notifyCheckBreaches) ?? false
         planLimit = c.lenient(MetricSetting.self, forKey: .planLimit) ?? PlanUsage.defaultLimit
         refreshSeconds = try c.decodeIfPresent(Int.self, forKey: .refreshSeconds).map { max(5, $0) }
         command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""

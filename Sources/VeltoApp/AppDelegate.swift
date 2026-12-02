@@ -95,6 +95,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         monitor.onNewAlerts = { [weak self] alerts in self?.notifier.post(alerts) }
         monitor.onResolvedAlerts = { [weak self] alerts in self?.notifier.postResolved(alerts) }
         monitor.onEndedAlerts = { [weak self] alerts in self?.notifier.withdraw(alerts) }
+        monitor.onCheckBreaches = { [weak self] started, ended in
+            self?.notifier.postCheckBreaches(started, ended: ended)
+        }
         monitor.onReminders = { [weak self] alerts in self?.notifier.postReminders(alerts) }
         monitor.onOutages = { [weak self] down, up, withdraw in self?.notifier.postOutages(down: down, up: up, withdraw: withdraw) }
         monitor.onEscalatedAlerts = { [weak self] alerts in self?.notifier.postFiringIndividually(alerts) }

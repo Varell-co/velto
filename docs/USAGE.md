@@ -197,6 +197,7 @@ Velto notifies when an alert starts firing. If its severity rises while it is fi
 
 - **Only for:** all alerts, warning and critical, or critical only. Alerts without a severity always notify.
 - **Per source:** each source's editor has **Notify for**: all alerts, critical only, or off.
+- **Check breaches:** turn on **Notify when checks breach** in a source's editor. Notices follow the source's notification level, the minimum severity, quiet hours, snoozes, and notification pauses. A check can notify when it starts breaching or gets worse. The first reading and the first check after an outage or network pause set a baseline. Velto drops notices suppressed by your settings and withdraws a breach notice when the check clears.
 - **Sound:** for critical alerts (default), every notification, or never. Critical reminder summaries follow the critical setting, unreachable sources follow warning, and resolved and recovered notices follow info.
 - **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. The first reminder waits a full interval after Velto sees the alert. Reminder timing survives a restart, paused sources, and outages. A due reminder waits until the source is reachable and notification rules allow it.
 - **Resolved:** optional "Resolved" notices say how long the alert fired. Velto withdraws the firing notification when an alert resolves or Alertmanager suppresses it. Silencing an alert upstream and lifting that silence leave its alert history intact.

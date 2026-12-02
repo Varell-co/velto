@@ -14,6 +14,7 @@ import Testing
             case .newAlerts: "new"
             case .resolved: "resolved"
             case .reminders: "reminders"
+            case .checkBreaches: "checks"
             case .outages: "outages"
             }
         }
@@ -80,6 +81,44 @@ import Testing
 }
 
 extension CheckRoundTests {
+    @Test("Check breach notifications follow transitions, baselines and source rules")
+    func checkBreaches() throws {
+        var source = prod
+        #expect(!source.notifyCheckBreaches)
+        source.notifyCheckBreaches = true
+        #expect(try Store.decoder.decode(Source.self, from: Store.encoder.encode(source)).notifyCheckBreaches)
+        var state = CheckRound.State(config: Config(sources: [source]), snapshot: Snapshot(sources: [SourceSnapshot(source: source)]))
+        var t = now
+        func run(_ outcome: CheckRound.Outcome) -> [CheckRound.Effect] {
+            t += 60
+            return CheckRound.apply([source.id: outcome], polled: [source], started: t,
+                                    generation: state.eventGeneration, to: &state, now: t)
+        }
+        func poll(_ status: CheckState) -> [CheckRound.Effect] {
+            run(.checked(.success(SourceResult(checks: [Check(id: "disk", name: "Disk", display: "12%", state: status)]))))
+        }
+        #expect(names(poll(.crit)).isEmpty)
+        guard case .checkBreaches(let started, let ended) = poll(.ok).last else {
+            Issue.record("Expected to withdraw a recovered check"); return
+        }
+        #expect(started.isEmpty && ended.map(\.alert.id) == ["check/disk"])
+        state.config.notifyMinimum = .critical
+        #expect(names(poll(.warn)).isEmpty)
+        #expect(names(poll(.crit)) == ["checks"])
+        #expect(names(poll(.crit)).isEmpty)
+        _ = run(.checked(.failure(FetchError.http(503))))
+        #expect(names(poll(.warn)).isEmpty)
+        _ = run(.paused("VPN required"))
+        #expect(names(poll(.crit)).isEmpty)
+        _ = poll(.ok)
+        state.config.notificationsPausedUntil = t + 90
+        #expect(names(poll(.crit)).isEmpty)
+        #expect(names(poll(.crit)).isEmpty)
+        _ = poll(.ok)
+        state.config.sources[0].notifyCheckBreaches = false
+        #expect(names(poll(.crit)).isEmpty)
+    }
+
     @Test("#28 and #29: quiet hours defer reminders and still withdraw announced outages")
     func quietHours() {
         let calendar = Calendar.current

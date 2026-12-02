@@ -248,6 +248,10 @@ struct SourceEditor: View {
             }
 
             GlassSection(title: "Notifications", footer: "Only changes what notifies. The menu and counts are not affected.") {
+                GlassRow(label: "Notify when checks breach") {
+                    Toggle("", isOn: $source.notifyCheckBreaches).toggleStyle(.switch).labelsHidden()
+                        .disabled(source.notify == .off)
+                }
                 GlassRow(label: "Notify for") {
                     Picker("", selection: $source.notify) {
                         ForEach(NotifyLevel.allCases, id: \.self) { Text($0.label).tag($0) }

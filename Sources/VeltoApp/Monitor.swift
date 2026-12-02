@@ -33,6 +33,7 @@ final class Monitor: ObservableObject {
     var onResolvedAlerts: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
     /// Every alert that stopped firing, notifiable or not: its delivered notification is now out of date.
     var onEndedAlerts: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
+    var onCheckBreaches: (([CheckRound.Item], [CheckRound.Item]) -> Void)?
     /// Critical alerts still firing after the reminder interval.
     var onReminders: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
     /// Sources that went unreachable for two checks in a row, and ones that came back.
@@ -260,6 +261,7 @@ final class Monitor: ObservableObject {
             case .newAlerts: break
             case .resolved(let items): onResolvedAlerts?(items)
             case .reminders(let items): onReminders?(items)
+            case .checkBreaches(let started, let ended): onCheckBreaches?(started, ended)
             case let .outages(down, up, withdraw): onOutages?(down, up, withdraw)
             }
         }
@@ -410,6 +412,9 @@ final class Monitor: ObservableObject {
         let closed = History.closingEvents(for: dropped, at: at)
         if !closed.isEmpty {
             onEndedAlerts?(dropped.flatMap { source in source.alerts.map { (source, $0) } })
+            onCheckBreaches?([], dropped.flatMap { source in
+                source.checks.filter { $0.state.isBreach }.map { (source, $0.alertDetails) }
+            })
             persist("history.jsonl") { try History.append(closed) }
             recentEvents += closed
         }

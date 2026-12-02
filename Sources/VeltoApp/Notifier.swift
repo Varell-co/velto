@@ -140,6 +140,24 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
+    func postCheckBreaches(_ started: [CheckRound.Item], ended: [CheckRound.Item]) {
+        guard let center else { return }
+        let identifiers = ended.map { "breach-" + id($0.source, $0.alert) }
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        guard Self.isEnabled else { return }
+        for (source, check) in started {
+            let content = UNMutableNotificationContent()
+            content.title = check.name
+            content.subtitle = source.name
+            content.body = ([check.severity.label] + [check.summary].compactMap { $0 }).joined(separator: " · ")
+            content.threadIdentifier = source.id.uuidString
+            content.userInfo = ["source": source.id.uuidString]
+            if config().sound.plays(for: check.severity) { content.sound = .default }
+            add(content, id: "breach-" + id(source, check), in: center)
+        }
+    }
+
     func postOutages(down: [SourceSnapshot], up: [SourceSnapshot], withdraw: [SourceSnapshot]) {
         guard let center else { return }
         if !withdraw.isEmpty {
