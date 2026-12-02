@@ -301,14 +301,18 @@ extension Config {
 
     /// Due when never checked, or when its interval has passed. Half a scheduler tick early counts, so a
     /// 30 s source checked by a 5 s tick runs every 30 s, not every 35.
-    public func isDue(_ source: Source, lastChecked: Date?, now: Date) -> Bool {
+    public func isDue(_ source: Source, lastChecked: Date?, now: Date, retryUntil: Date? = nil) -> Bool {
+        if let retryUntil, retryUntil > now { return false }
         guard let lastChecked else { return true }
         let elapsed = now.timeIntervalSince(lastChecked)
         return elapsed < 0 || elapsed >= TimeInterval(interval(for: source)) - Config.schedulerTick / 2
     }
 
-    public func dueSources(lastPolled: [UUID: Date], inFlight: Set<UUID>, now: Date) -> [Source] {
-        sources.filter { $0.isActive && !inFlight.contains($0.id) && isDue($0, lastChecked: lastPolled[$0.id], now: now) }
+    public func dueSources(lastPolled: [UUID: Date], inFlight: Set<UUID>, now: Date, retryDeadlines: [UUID: Date] = [:]) -> [Source] {
+        sources.filter {
+            $0.isActive && !inFlight.contains($0.id)
+                && isDue($0, lastChecked: lastPolled[$0.id], now: now, retryUntil: retryDeadlines[$0.id])
+        }
     }
 
     /// The shortest interval of the sources that are checked: how often the snapshot is written at least,
@@ -630,6 +634,7 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
     public var suppressedAlerts: [Alert] = []
     public var error: String?
     public var lastAttempt: Date?
+    public var retryUntil: Date?
     public var lastSuccess: Date?
     /// Alerts that stopped firing in the last hour, newest first.
     public var resolved: [ResolvedAlert]
@@ -660,6 +665,7 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
         suppressedAlerts = c.lossy(Alert.self, forKey: .suppressedAlerts) ?? []
         error = try c.decodeIfPresent(String.self, forKey: .error)
         lastAttempt = try c.decodeIfPresent(Date.self, forKey: .lastAttempt)
+        retryUntil = c.lenient(Date.self, forKey: .retryUntil)
         lastSuccess = try c.decodeIfPresent(Date.self, forKey: .lastSuccess)
         resolved = c.lossy(ResolvedAlert.self, forKey: .resolved) ?? []
         pausedReason = try c.decodeIfPresent(String.self, forKey: .pausedReason)

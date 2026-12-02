@@ -175,6 +175,8 @@ public struct SourceResult: Sendable {
     /// A total beside the alerts, e.g. a bare number or a paged list. Counted when larger than `alerts`.
     public var count: Int?
     public var suppressedAlerts: [Alert]
+    var retryUntil: Date?
+    var retainPreviousAlerts = false
 
     public init(alerts: [Alert] = [], checks: [Check] = [], count: Int? = nil, suppressedAlerts: [Alert] = []) {
         self.alerts = alerts; self.checks = checks; self.count = count

@@ -3,6 +3,32 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct CoreTests {
+    @Test("#108: rate limits delay checks until the server permits them") func rateLimitBackoff() throws {
+        let url = try #require(URL(string: "https://example.test/alerts"))
+        func response(_ code: Int, _ headers: [String: String] = [:]) throws -> HTTPURLResponse {
+            try #require(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: headers))
+        }
+        let deadline = now.addingTimeInterval(120)
+        let limited = try #require(Fetcher.rateLimit(response(429, ["Retry-After": "120"]), now: now))
+        #expect(limited == .rateLimited(until: deadline))
+        let merge = SnapshotMerge.merge(previous: ok(prod, []), result: Result<SourceResult, Error>.failure(limited), now: now)
+        let persisted = try Store.decoder.decode(SourceSnapshot.self, from: Store.encoder.encode(merge.source))
+        #expect(persisted.retryUntil == deadline)
+        let config = Config(sources: [prod, lab])
+        let deadlines = [prod.id: try #require(merge.source.retryUntil)]
+        #expect(config.dueSources(lastPolled: [prod.id: now], inFlight: [], now: now.addingTimeInterval(60),
+                                  retryDeadlines: deadlines).map(\.id) == [lab.id])
+        #expect(config.isDue(prod, lastChecked: now, now: now.addingTimeInterval(121), retryUntil: deadline))
+        let recovered = SnapshotMerge.merge(previous: persisted, result: .success(SourceResult()), now: deadline)
+        #expect(recovered.source.retryUntil == nil)
+
+        let reset = String(Int(deadline.timeIntervalSince1970))
+        let exhausted = try response(403, ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset])
+        #expect(Fetcher.rateLimit(exhausted, now: now) == .rateLimited(until: deadline))
+        #expect(Fetcher.rateLimit(try response(403), now: now) == nil)
+        #expect(Fetcher.rateLimit(try response(429), now: now) == .rateLimited(until: now.addingTimeInterval(60)))
+    }
+
     @Test("#76: a backward clock jump makes checks due and the cached status stale") func backwardClock() {
         let future = now.addingTimeInterval(3600)
         let cached = Snapshot(checkedAt: future, sources: [ok(prod, [])])

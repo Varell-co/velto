@@ -259,6 +259,7 @@ import Testing
         let request = try #require(pd.request(credentials: Credentials(token: "k")))
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Token token=k" && request.value(forHTTPHeaderField: "Accept") == "application/vnd.pagerduty+json;version=2", "PagerDuty headers")
         #expect(request.url?.absoluteString.contains("statuses%5B%5D=triggered&statuses%5B%5D=acknowledged") == true, "statuses[] encoded")
+        #expect(request.url?.query?.contains("date_range=all") == true, "#9: include older incidents")
         #expect(SourceKind.pagerduty.group == .incidents && SourceKind.pagerduty.defaultURL == "https://api.pagerduty.com", "PagerDuty group and default URL")
         let n = SourceKind.pagerduty.integration
         #expect(n.normalize("https://acme.pagerduty.com/incidents") == "https://api.pagerduty.com" && n.normalize("acme.eu.pagerduty.com") == "https://api.eu.pagerduty.com", "PagerDuty web URLs map to the API")
@@ -344,7 +345,7 @@ import Testing
           {"name":"Release","workflow_id":2,"conclusion":"timed_out","created_at":"2027-01-15T05:00:00Z","updated_at":"2027-01-15T05:30:00Z","html_url":"https://github.com/o/r/actions/runs/2"}]}
         """.utf8)
         let gh = try GitHubActions.alerts(runsJSON: runs, repo: "o/r", branch: "main")
-        try #require(gh.map(\.id) == ["gh:o/r:1", "gh:o/r:2"], "newest decisive run per workflow: \(gh.map(\.id))")
+        try #require(gh.map(\.id) == ["gh:o/r@main:1", "gh:o/r@main:2"], "newest decisive run per workflow: \(gh.map(\.id))")
         #expect(gh[0].name == "CI" && gh[0].target == "o/r@main" && gh[0].summary == "Fix login · mfox" && gh[0].url == "https://github.com/o/r/actions/runs/4"
               && gh[0].severity == .critical && gh[0].activeAt != nil, "GitHub alert details")
         #expect(gh[1].url == "https://github.com/o/r/actions/runs/2", "cancelled run skipped for the previous one")
@@ -358,7 +359,7 @@ import Testing
          {"id":28,"iid":10,"status":"success","source":"push"}]
         """.utf8)
         let gl = try GitLab.alerts(pipelinesJSON: pipelines, repo: "g/p", branch: "main")
-        #expect(gl.count == 1 && gl[0].id == "gl:g/p" && gl[0].name == "Pipeline failed" && gl[0].summary == "#11 · schedule"
+        #expect(gl.count == 1 && gl[0].id == "gl:g/p@main" && gl[0].name == "Pipeline failed" && gl[0].summary == "#11 · schedule"
               && gl[0].url == "https://gitlab.com/g/p/-/pipelines/29" && gl[0].target == "g/p@main", "GitLab: canceled skipped, failed fires")
         #expect(try GitLab.alerts(pipelinesJSON: Data("[]".utf8), repo: "g/p", branch: "main").isEmpty, "no pipelines")
 
@@ -388,6 +389,149 @@ import Testing
 }
 
 extension IntegrationTests {
+    @Test("#118: branch-specific CI results stay distinct and identical alerts are deduplicated")
+    func ciBranchIdentity() async throws {
+        let runs = Data(#"{"workflow_runs":[{"workflow_id":1,"conclusion":"failure"}]}"#.utf8)
+        let pipelines = Data(#"[{"id":1,"status":"failed"}]"#.utf8)
+        let source = Source(kind: .githubActions, repos: ["o/r", "o/r@release"])
+        let github = try await CI.collect(source) { repo, branch in
+            try GitHubActions.alerts(runsJSON: runs, repo: repo, branch: branch ?? "main")
+        }
+        let gitlab = try await CI.collect(source) { repo, branch in
+            try GitLab.alerts(pipelinesJSON: pipelines, repo: repo, branch: branch ?? "main")
+        }
+        let expected: Set<String> = ["gh:o/r@main:1", "gh:o/r@release:1", "gl:o/r@main", "gl:o/r@release"]
+        let alerts = github.alerts + gitlab.alerts
+        #expect(Set(alerts.map(\.id)) == expected)
+        let merged = SnapshotMerge.merge(previous: ok(source, []), result: .success(alerts + alerts), now: now)
+        #expect(Set(merged.source.alerts.map(\.id)) == expected)
+        #expect(merged.started.count == expected.count)
+
+        let unknown = try await CI.collect(source) { _, branch in
+            throw FetchError.http(branch == nil ? 403 : 404)
+        }
+        #expect(unknown.checks.map(\.id) == ["ci:o/r", "ci:o/r@release"])
+    }
+
+    @Test("#3: uniform CI errors go offline and partial failures stay visible")
+    func ciFailures() async throws {
+        let source = Source(kind: .githubActions, repos: ["o/a", "o/b"])
+        for error in [FetchError.http(403), .http(404), .http(429), .http(503)] {
+            await #expect(throws: error) {
+                try await CI.collect(source) { _, _ in throw error }
+            }
+        }
+        let first = now.addingTimeInterval(60)
+        let second = now.addingTimeInterval(120)
+        await #expect(throws: FetchError.rateLimited(until: second)) {
+            try await CI.collect(source) { repo, _ in
+                throw FetchError.rateLimited(until: repo == "o/a" ? first : second)
+            }
+        }
+        let partial = try await CI.collect(source) { repo, _ in
+            if repo == "o/a" { throw FetchError.rateLimited(until: second) }
+            return [Alert(id: "b", name: "Build failed", severity: .critical)]
+        }
+        #expect(partial.alerts.map(\.id) == ["b"])
+        #expect(partial.checks.count == 1 && partial.checks.first?.state == .unknown)
+        #expect(partial.checks.first?.message?.contains("Rate limited") == true)
+        #expect(partial.retryUntil == second)
+    }
+
+    @Test("#115: a missing pinned branch stays unknown even when it is the only one watched")
+    func ciPinnedBranches() async throws {
+        let gh = Source(kind: .githubActions, url: "https://api.github.com", repos: ["o/r@release/stable"])
+        let missing = try await GitHubActions().fetch(gh) { url in
+            #expect(url == "https://api.github.com/repos/o/r/branches/release%2Fstable")
+            throw FetchError.http(404)
+        }
+        #expect(missing.checks.count == 1)
+        #expect(missing.checks.first?.state == .unknown)
+        #expect(missing.checks.first?.message?.contains("Branch not found: release/stable") == true)
+        #expect(missing.alerts.isEmpty)
+
+        let gl = Source(kind: .gitlab, url: "https://gitlab.com", repos: ["g/sub/project@release/stable"])
+        let branch = "https://gitlab.com/api/v4/projects/g%2Fsub%2Fproject/repository/branches/release%2Fstable"
+        let pipelines = "https://gitlab.com/api/v4/projects/g%2Fsub%2Fproject/pipelines?ref=release%2Fstable&scope=finished&per_page=20"
+        let existing = try await GitLab().fetch(gl) { url in
+            if url == branch { return Data("{}".utf8) }
+            #expect(url == pipelines)
+            return Data("[]".utf8)
+        }
+        #expect(existing.alerts.isEmpty && existing.checks.isEmpty)
+        let cached = try await GitLab().fetch(gl) { url in
+            #expect(url == pipelines)
+            return Data("[]".utf8)
+        }
+        #expect(cached.alerts.isEmpty && cached.checks.isEmpty)
+    }
+
+    @Test("#10: a nightly workflow still reports a failure beyond 50 newer runs")
+    func githubNightly() async throws {
+        let prefix = "https://api.github.com/repos/o/r/actions/"
+        let source = Source(kind: .githubActions, url: "https://api.github.com", repos: ["o/r"])
+        let result = try await GitHubActions().fetch(source) { url in
+            switch url {
+            case "https://api.github.com/repos/o/r":
+                return Data(#"{"default_branch":"main"}"#.utf8)
+            case prefix + "workflows?per_page=100&page=1":
+                return Data(#"{"total_count":2,"workflows":[{"id":1},{"id":2}]}"#.utf8)
+            case prefix + "runs?branch=main&status=completed&exclude_pull_requests=true&per_page=50":
+                let run = #"{"name":"Build","workflow_id":1,"conclusion":"success"}"#
+                return Data("{\"workflow_runs\":[\(Array(repeating: run, count: 50).joined(separator: ","))]}".utf8)
+            case let url where url.hasPrefix(prefix + "workflows/1/runs?"):
+                return Data(#"{"workflow_runs":[{"name":"Build","workflow_id":1,"conclusion":"success"}]}"#.utf8)
+            case let url where url.hasPrefix(prefix + "workflows/2/runs?"):
+                #expect(url.contains("branch=main") && url.contains("status=completed") && url.contains("per_page=5"))
+                return Data(#"{"workflow_runs":[{"name":"Nightly","workflow_id":2,"conclusion":"failure"}]}"#.utf8)
+            default:
+                Issue.record("Unexpected request: \(url)")
+                throw FetchError.unexpectedResponse
+            }
+        }
+        #expect(result.alerts.map(\.name) == ["Nightly"])
+    }
+
+    @Test("#11: fork runs, pull requests, and nondecisive conclusions cannot clear a branch failure")
+    func githubBranchRuns() throws {
+        let runs = Data("""
+        {"workflow_runs":[
+          {"workflow_id":1,"conclusion":"success","created_at":"2027-01-15T07:05:00Z","event":"pull_request","head_repository":{"full_name":"fork/r"}},
+          {"workflow_id":1,"conclusion":"success","created_at":"2027-01-15T07:04:00Z","event":"pull_request_target","head_repository":{"full_name":"o/r"}},
+          {"workflow_id":1,"conclusion":"success","created_at":"2027-01-15T07:03:00Z","event":"push","head_repository":{"full_name":"fork/r"}},
+          {"workflow_id":1,"conclusion":"action_required","created_at":"2027-01-15T07:02:00Z"},
+          {"workflow_id":1,"conclusion":"stale","created_at":"2027-01-15T07:01:00Z"},
+          {"workflow_id":1,"conclusion":"failure","created_at":"2027-01-15T07:00:00Z","event":"push","head_repository":{"full_name":"O/R"}}]}
+        """.utf8)
+        #expect(try GitHubActions.alerts(runsJSON: runs, repo: "o/r", branch: "main").map(\.id) == ["gh:o/r@main:1"])
+    }
+
+    @Test("#102: cached branches refresh after one hour")
+    func ciBranchCache() async throws {
+        let cache = DefaultBranchCache()
+        let source = Source(kind: .githubActions)
+        #expect(try await cache.branch(source: source, path: "o/r", now: now) { "old" } == "old")
+        #expect(try await cache.branch(source: source, path: "o/r", now: now.addingTimeInterval(3599)) { "new" } == "old")
+        #expect(try await cache.branch(source: source, path: "o/r", now: now.addingTimeInterval(3600)) { "new" } == "new")
+    }
+
+    @Test("#111: a truncated PagerDuty response retains cached incidents")
+    func pagerDutyIncomplete() throws {
+        let source = Source(kind: .pagerduty)
+        let cached = Alert(id: "pd:older", name: "Older incident", severity: .critical)
+        let sample = Data(#"{"more":true,"incidents":[{"id":"recent","status":"triggered"}]}"#.utf8)
+        let incomplete = try PagerDuty.result(sample)
+        #expect(incomplete.checks.first?.state == .unknown)
+        #expect(incomplete.checks.first?.message == "More than 100 open incidents")
+        let merge = SnapshotMerge.merge(previous: ok(source, [cached]), result: .success(incomplete), now: now)
+        #expect(merge.source.alerts.map(\.id) == ["pd:recent", "pd:older"])
+        #expect(merge.ended.isEmpty && merge.source.resolved.isEmpty)
+
+        let complete = try PagerDuty.result(Data(#"{"more":false,"incidents":[]}"#.utf8))
+        let resolved = SnapshotMerge.merge(previous: merge.source, result: .success(complete), now: now)
+        #expect(resolved.ended.map(\.id) == ["pd:recent", "pd:older"])
+    }
+
     @Test("A CI source with every repo refused goes offline") func ciOffline() async {
         let closed = listener(); close(closed.fd)
         let offline = Source(kind: .githubActions, url: "http://127.0.0.1:\(closed.port)", auth: .bearer, repos: ["o/a@main", "o/b@main"])

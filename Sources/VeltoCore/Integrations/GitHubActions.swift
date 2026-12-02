@@ -52,17 +52,29 @@ public struct GitHubActions: RepoHost {
     }
 
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
+        try await fetch(source) { try await Self.get($0, source, credentials) }
+    }
+
+    func fetch(_ source: Source, get: @escaping @Sendable (String) async throws -> Data) async throws -> SourceResult {
         guard let base = source.baseURL else { throw FetchError.invalidURL }
         return try await CI.collect(source) { path, pinned in
-            let branch: String
-            if let pinned { branch = pinned } else {
-                branch = try await DefaultBranchCache.shared.branch(source: source, path: path) {
-                    try Self.defaultBranch(try await Self.get(base + "/repos/\(path)", source, credentials))
+            let repoURL = base + "/repos/" + path.split(separator: "/").map { CIRepo.encode(String($0)) }.joined(separator: "/")
+            let branch = try await CI.branch(source: source, path: path, pinned: pinned, repoURL: repoURL,
+                                             branchPath: "/branches/", get: get, defaultBranch: Self.defaultBranch)
+            let workflowsURL = repoURL + "/actions/workflows"
+            let query = "?branch=\(CIRepo.encode(branch))&status=completed&exclude_pull_requests=true&per_page=5"
+            var alerts: [Alert] = []
+            var seen = Set<Int>()
+            for page in 1...10 {
+                let data = try await get(workflowsURL + "?per_page=100&page=\(page)")
+                guard let list = try? JSONDecoder().decode(Workflows.self, from: data) else { throw FetchError.unexpectedResponse }
+                for item in list.workflows where seen.insert(item.id).inserted {
+                    let runs = try await get(workflowsURL + "/\(item.id)/runs" + query)
+                    alerts += try Self.alerts(runsJSON: runs, repo: path, branch: branch)
                 }
+                if list.workflows.count < 100 || seen.count >= list.total_count { return alerts }
             }
-            let runs = try await Self.get(base + "/repos/\(path)/actions/runs?branch=\(CIRepo.encode(branch))&status=completed&exclude_pull_requests=true&per_page=50",
-                                          source, credentials)
-            return try Self.alerts(runsJSON: runs, repo: path, branch: branch)
+            throw FetchError.unavailable("Workflow list exceeds 1,000 entries")
         }
     }
 
@@ -89,13 +101,22 @@ public struct GitHubActions: RepoHost {
         return repos.map { RepoChoice(path: $0.full_name, activity: $0.pushed_at.flatMap(AlertParser.parseDate)) }
     }
 
+    private struct Workflows: Decodable {
+        struct Workflow: Decodable { let id: Int }
+        let total_count: Int
+        let workflows: [Workflow]
+    }
+
     private struct Runs: Decodable {
         struct Run: Decodable {
             struct Commit: Decodable { let message: String? }
             struct Actor: Decodable { let login: String? }
+            struct HeadRepository: Decodable { let full_name: String? }
             let name: String?
             let workflow_id: Int
             let conclusion: String?
+            let event: String?
+            let head_repository: HeadRepository?
             let created_at: String?
             let updated_at: String?
             let html_url: String?
@@ -108,17 +129,20 @@ public struct GitHubActions: RepoHost {
     /// Per workflow, the newest run that wasn't cancelled, skipped or neutral decides.
     public static func alerts(runsJSON: Data, repo: String, branch: String) throws -> [Alert] {
         guard let runs = try? JSONDecoder().decode(Runs.self, from: runsJSON) else { throw FetchError.unexpectedResponse }
-        let ignored: Set<String> = ["cancelled", "skipped", "neutral"]
+        let ignored: Set<String> = ["cancelled", "skipped", "neutral", "action_required", "stale"]
         let newestFirst = runs.workflow_runs.sorted {
             ($0.created_at.flatMap(AlertParser.parseDate) ?? .distantPast) > ($1.created_at.flatMap(AlertParser.parseDate) ?? .distantPast)
         }
         var decided = Set<Int>()
         var alerts: [Alert] = []
-        for run in newestFirst where !ignored.contains(run.conclusion ?? "") && !decided.contains(run.workflow_id) {
-            decided.insert(run.workflow_id)
-            guard ["failure", "timed_out", "startup_failure"].contains(run.conclusion ?? "") else { continue }
+        for run in newestFirst {
+            let sameRepo = run.head_repository?.full_name.map { $0.caseInsensitiveCompare(repo) == .orderedSame } ?? true
+            guard let conclusion = run.conclusion, !ignored.contains(conclusion),
+                  run.event != "pull_request", run.event != "pull_request_target", sameRepo,
+                  decided.insert(run.workflow_id).inserted else { continue }
+            guard ["failure", "timed_out", "startup_failure"].contains(conclusion) else { continue }
             let summary = [CI.firstLine(run.head_commit?.message), run.actor?.login].compactMap { $0 }.joined(separator: " · ")
-            alerts.append(Alert(id: "gh:\(repo):\(run.workflow_id)", name: run.name ?? "Workflow failed", severity: .critical,
+            alerts.append(Alert(id: "gh:\(repo)@\(branch):\(run.workflow_id)", name: run.name ?? "Workflow failed", severity: .critical,
                                 target: "\(repo)@\(branch)", summary: summary.isEmpty ? nil : summary,
                                 activeAt: run.updated_at.flatMap(AlertParser.parseDate), url: run.html_url))
         }

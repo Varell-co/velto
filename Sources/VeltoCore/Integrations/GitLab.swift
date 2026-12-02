@@ -42,16 +42,16 @@ public struct GitLab: RepoHost {
     public static func projectID(_ path: String) -> String { CIRepo.encode(path) }
 
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
+        try await fetch(source) { try await GitHubActions.get($0, source, credentials) }
+    }
+
+    func fetch(_ source: Source, get: @escaping @Sendable (String) async throws -> Data) async throws -> SourceResult {
         guard let api = endpoint(for: source)?.absoluteString else { throw FetchError.invalidURL }
         return try await CI.collect(source) { path, pinned in
             let project = api + "/projects/" + Self.projectID(path)
-            let branch: String
-            if let pinned { branch = pinned } else {
-                branch = try await DefaultBranchCache.shared.branch(source: source, path: path) {
-                    try Self.defaultBranch(try await GitHubActions.get(project, source, credentials))
-                }
-            }
-            let pipelines = try await GitHubActions.get(project + "/pipelines?ref=\(CIRepo.encode(branch))&scope=finished&per_page=20", source, credentials)
+            let branch = try await CI.branch(source: source, path: path, pinned: pinned, repoURL: project,
+                                             branchPath: "/repository/branches/", get: get, defaultBranch: Self.defaultBranch)
+            let pipelines = try await get(project + "/pipelines?ref=\(CIRepo.encode(branch))&scope=finished&per_page=20")
             return try Self.alerts(pipelinesJSON: pipelines, repo: path, branch: branch)
         }
     }
@@ -89,7 +89,7 @@ public struct GitLab: RepoHost {
         guard let newest = pipelines.sorted(by: { $0.id > $1.id }).first(where: { $0.status != "canceled" && $0.status != "skipped" }),
               newest.status == "failed" else { return [] }
         let summary = ["#\(newest.iid ?? newest.id)", newest.source].compactMap { $0 }.joined(separator: " · ")
-        return [Alert(id: "gl:\(repo)", name: "Pipeline failed", severity: .critical, target: "\(repo)@\(branch)", summary: summary,
+        return [Alert(id: "gl:\(repo)@\(branch)", name: "Pipeline failed", severity: .critical, target: "\(repo)@\(branch)", summary: summary,
                       activeAt: newest.updated_at.flatMap(AlertParser.parseDate), url: newest.web_url)]
     }
 }

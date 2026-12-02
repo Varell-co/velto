@@ -14,6 +14,7 @@ public struct Credentials: Sendable {
 public enum FetchError: LocalizedError, Equatable {
     case invalidURL
     case http(Int)
+    case rateLimited(until: Date)
     case unexpectedResponse
     case transport(String)
     case credentials(String)
@@ -29,13 +30,20 @@ public enum FetchError: LocalizedError, Equatable {
         case .http(401): "401 Unauthorized · check the credentials"
         case .http(403): "403 Forbidden · check access for this tenant"
         case .http(404): "404 Not found · check the URL and source type"
+        case .http(429): "429 Too Many Requests · rate limit reached"
         case .http(let code): "Server answered \(code)"
+        case .rateLimited(let until): "Rate limited · retry \(Format.until(until))"
         case .unexpectedResponse: "Unexpected response · is this the right source type?"
         case .transport(let message): message
         case .credentials(let message): message
         case .notInstalled(let message): message
         case .unavailable(let message): message
         }
+    }
+
+    var retryUntil: Date? {
+        if case .rateLimited(let until) = self { return until }
+        return nil
     }
 }
 
@@ -182,29 +190,55 @@ public enum Fetcher {
 
     /// Sends one request to a source and returns the body of a 2xx answer; anything else is a `FetchError`.
     public static func send(_ request: URLRequest, for source: Source) async throws -> Data {
-        let (data, status) = try await exchange(request, for: source)
+        let (data, status) = try await exchange(request, for: source, respectRateLimit: true)
         guard (200..<300).contains(status) else { throw FetchError.http(status) }
         return data
     }
 
     /// Body and status of any answer, so callers can read an error body. Transport failures throw.
     public static func exchange(_ request: URLRequest, for source: Source) async throws -> (Data, Int) {
+        try await exchange(request, for: source, respectRateLimit: false)
+    }
+
+    private static func exchange(_ request: URLRequest, for source: Source, respectRateLimit: Bool) async throws -> (Data, Int) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 20
         let delegate = source.skipTLSVerify ? TrustAllDelegate() : nil
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
-        let data: Data, response: URLResponse
         do {
             let (bytes, answer) = try await session.bytes(for: request)
-            response = answer
+            guard let http = answer as? HTTPURLResponse else { bytes.task.cancel(); throw FetchError.unexpectedResponse }
+            if respectRateLimit, let error = rateLimit(http, now: Date()) { bytes.task.cancel(); throw error }
             if answer.expectedContentLength > Int64(responseLimit) { bytes.task.cancel(); throw tooLarge }
-            data = try await collect(bytes, limit: responseLimit)
+            return (try await collect(bytes, limit: responseLimit), http.statusCode)
         }
         catch let error as URLError { throw FetchError.transport(message(for: error)) }
-        guard let http = response as? HTTPURLResponse else { throw FetchError.unexpectedResponse }
-        return (data, http.statusCode)
+    }
+
+    static func rateLimit(_ response: HTTPURLResponse, now: Date) -> FetchError? {
+        let remaining = response.value(forHTTPHeaderField: "X-RateLimit-Remaining")
+        let retry = response.value(forHTTPHeaderField: "Retry-After")
+        guard response.statusCode == 429 || (response.statusCode == 403 && (remaining == "0" || retry != nil)) else { return nil }
+        var dates: [Date] = []
+        if let retry {
+            if let seconds = TimeInterval(retry), seconds.isFinite, seconds >= 0 {
+                dates.append(now.addingTimeInterval(seconds))
+            } else {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+                if let date = formatter.date(from: retry), date >= now { dates.append(date) }
+            }
+        }
+        if remaining == "0", let reset = response.value(forHTTPHeaderField: "X-RateLimit-Reset"),
+           let seconds = TimeInterval(reset), seconds.isFinite {
+            let date = Date(timeIntervalSince1970: seconds)
+            if date >= now { dates.append(date) }
+        }
+        return .rateLimited(until: dates.max() ?? now.addingTimeInterval(60))
     }
 
     /// The most a source may answer with. A real alert list is far smaller; past this a broken or hostile

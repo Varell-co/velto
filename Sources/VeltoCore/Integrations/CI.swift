@@ -71,29 +71,50 @@ public protocol RepoHost: Integration {
     func repositories(_ source: Source, credentials: Credentials) async throws -> [RepoChoice]
 }
 
-/// Default branches, fetched once per app run per source and repo.
+/// Default branches and confirmed pinned branches, cached per source and repo for one hour.
 public actor DefaultBranchCache {
     public static let shared = DefaultBranchCache()
-    private var branches: [String: String] = [:]
+    private struct Key: Hashable {
+        let sourceID: UUID
+        let url: String
+        let path: String
+        let pinned: String?
+    }
+    private var branches: [Key: (branch: String, expires: Date)] = [:]
 
-    func branch(source: Source, path: String, fetch: () async throws -> String) async throws -> String {
-        let key = "\(source.id)|\(URLText.trimmed(source.url))|\(path)"
-        if let known = branches[key] { return known }
+    func branch(source: Source, path: String, pinned: String? = nil, now: Date = Date(),
+                fetch: () async throws -> String) async throws -> String {
+        let key = Key(sourceID: source.id, url: URLText.trimmed(source.url), path: path, pinned: pinned)
+        if let known = branches[key], known.expires > now { return known.branch }
         let fetched = try await fetch()
-        branches[key] = fetched
+        branches[key] = (fetched, now.addingTimeInterval(3600))
         return fetched
     }
 
     /// Called when a source's URL or token changes.
     public func clear(_ sourceID: UUID) {
-        branches = branches.filter { !$0.key.hasPrefix(sourceID.uuidString) }
+        branches = branches.filter { $0.key.sourceID != sourceID }
     }
 }
 
 enum CI {
-    /// Checks every repo at once. A failing repo becomes an unknown check named after it, so one bad repo
-    /// never takes the source offline; only when every repo fails with the same transport or 401 error is
-    /// the whole source unreachable.
+    struct MissingBranch: LocalizedError {
+        let branch: String
+        var errorDescription: String? { "Branch not found: \(branch)" }
+    }
+
+    static func branch(source: Source, path: String, pinned: String?, repoURL: String, branchPath: String,
+                       get: @Sendable (String) async throws -> Data,
+                       defaultBranch: (Data) throws -> String) async throws -> String {
+        try await DefaultBranchCache.shared.branch(source: source, path: path, pinned: pinned) {
+            guard let pinned else { return try defaultBranch(await get(repoURL)) }
+            do { _ = try await get(repoURL + branchPath + CIRepo.encode(pinned)) }
+            catch FetchError.http(404) { throw MissingBranch(branch: pinned) }
+            return pinned
+        }
+    }
+
+    /// Repo-specific failures become unknown checks. A common request failure takes the source offline.
     static func collect(_ source: Source, check: @escaping @Sendable (_ path: String, _ branch: String?) async throws -> [Alert]) async throws -> SourceResult {
         let repos = source.repos.compactMap(CIRepo.parse)
         let results = await withTaskGroup(of: (Int, Result<[Alert], Error>).self) { group in
@@ -108,14 +129,15 @@ enum CI {
             return all.sorted { $0.0 < $1.0 }.map(\.1)
         }
         let errors = results.compactMap { result -> FetchError? in
-            if case .failure(let error) = result { return error as? FetchError ?? .transport(error.localizedDescription) }
-            return nil
+            guard case .failure(let error) = result, !(error is MissingBranch) else { return nil }
+            return error as? FetchError ?? .transport(error.localizedDescription)
         }
-        if !repos.isEmpty, errors.count == repos.count, let first = errors.first, errors.allSatisfy({ $0 == first }) {
-            switch first {
-            case .transport, .http(401): throw first
-            default: break
+        let retryUntil = errors.compactMap(\.retryUntil).max()
+        if errors.count == repos.count, let first = errors.first {
+            if let retryUntil, errors.allSatisfy({ $0.retryUntil != nil }) {
+                throw FetchError.rateLimited(until: retryUntil)
             }
+            if errors.allSatisfy({ $0 == first }) { throw first }
         }
         var alerts: [Alert] = []
         var checks: [Check] = []
@@ -124,10 +146,13 @@ enum CI {
             case .success(let found): alerts += found
             case .failure(let error):
                 let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                checks.append(Check(id: "ci:\(repo.path)", name: repo.path, display: "error", state: .unknown, message: "\(repo.path): \(text)"))
+                let target = repo.branch.map { "\(repo.path)@\($0)" } ?? repo.path
+                checks.append(Check(id: "ci:\(target)", name: target, display: "error", state: .unknown, message: "\(target): \(text)"))
             }
         }
-        return SourceResult(alerts: alerts.sorted(by: AlertParser.order), checks: checks)
+        var result = SourceResult(alerts: alerts.sorted(by: AlertParser.order), checks: checks)
+        result.retryUntil = retryUntil
+        return result
     }
 
     /// The first line of a commit message.

@@ -13,7 +13,7 @@ public struct PagerDuty: Integration {
 
     /// The first 100 open incidents, newest first. More than 100 open is already the signal.
     public func endpoint(for source: Source) -> URL? {
-        source.baseURL.flatMap { URL(string: $0 + "/incidents?statuses%5B%5D=triggered&statuses%5B%5D=acknowledged&limit=100&sort_by=created_at:desc") }
+        source.baseURL.flatMap { URL(string: $0 + "/incidents?statuses%5B%5D=triggered&statuses%5B%5D=acknowledged&date_range=all&limit=100&sort_by=created_at:desc") }
     }
 
     public func authorize(apiKey: String, _ request: inout URLRequest) {
@@ -34,7 +34,7 @@ public struct PagerDuty: Integration {
 
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
         let data = try await fetchEndpoint(for: source, credentials: credentials)
-        return SourceResult(alerts: try Self.parse(data))
+        return try Self.result(data)
     }
 
     private struct Response: Decodable {
@@ -50,12 +50,28 @@ public struct PagerDuty: Integration {
             let service: Service?
         }
         let incidents: [Incident]
+        let more: Bool?
+    }
+
+    static func result(_ data: Data) throws -> SourceResult {
+        guard let response = try? JSONDecoder().decode(Response.self, from: data) else { throw FetchError.unexpectedResponse }
+        let alerts = alerts(response)
+        guard response.more == true else { return SourceResult(alerts: alerts) }
+        let limit = Check(id: "pd:incident-limit", name: "Open incidents", display: "Incomplete", state: .unknown,
+                          message: "More than 100 open incidents")
+        var result = SourceResult(alerts: alerts, checks: [limit])
+        result.retainPreviousAlerts = true
+        return result
     }
 
     /// Triggered high urgency is critical, triggered low urgency a warning, acknowledged is info.
     public static func parse(_ data: Data) throws -> [Alert] {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else { throw FetchError.unexpectedResponse }
-        return response.incidents.compactMap { incident -> Alert? in
+        return alerts(response)
+    }
+
+    private static func alerts(_ response: Response) -> [Alert] {
+        response.incidents.compactMap { incident -> Alert? in
             let severity: Severity
             switch (incident.status, incident.urgency) {
             case ("triggered", "low"): severity = .warning

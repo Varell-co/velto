@@ -40,7 +40,7 @@ Velto reads at most 10 MB per answer and keeps the first 1,000 alerts per source
 
 **Uptime Kuma:** create a key in Kuma under Settings → API Keys. Creating the first API key permanently turns off password access to `/metrics`, so anything else that scraped it with your password needs a key too. Up, maintenance and group monitors are ignored.
 
-**PagerDuty:** create a key under Integrations → API Access Keys and tick Read-only. Velto shows the 100 newest open incidents. Opsgenie isn't supported because its REST API shuts down on 2027-04-05, and Grafana OnCall OSS was archived in March 2026.
+**PagerDuty:** create a key under Integrations → API Access Keys and tick Read-only. Velto checks the 100 newest open incidents across all dates. If more are open, it shows an unknown check and keeps previously seen incidents until a complete response can confirm they resolved. Opsgenie isn't supported because its REST API shuts down on 2027-04-05, and Grafana OnCall OSS was archived in March 2026.
 
 **Gatus:** only basic auth is supported. Gatus's OIDC login needs a browser, which a menu bar poller can't do.
 
@@ -130,16 +130,16 @@ A command source adds no trust beyond a token command: both run a command from y
 
 ## CI
 
-**GitHub Actions** and **GitLab** sources watch your default branches. For each repository, the newest finished run of each GitHub workflow (or the newest GitLab pipeline) decides: if it failed, that's a critical alert that opens the run, and the next green run resolves it. Cancelled and skipped runs don't count.
+**GitHub Actions** and **GitLab** sources watch your default branches. For each watched branch, the newest eligible finished run of each GitHub workflow (or the newest GitLab pipeline) decides. A failure raises a critical alert that opens the run. The next green run resolves it. Cancelled and skipped runs are ignored, as are GitHub pull request and fork runs.
 
 Setup takes a click when the CLI is signed in: with `gh` logged in, **Add Source → Suggested** shows **GitHub Actions · signed in as you**. It uses `gh auth token --hostname github.com` as its token command, so Velto never stores the token. The repository checklist opens right away; tick the repos and press **Add**. GitLab appears when `glab` has a gitlab.com token.
 
-- **Repositories:** paste a repo URL, a clone URL, a link to a workflow or pipeline page, or type `owner/repo` (`group/sub/project` on GitLab). Add `@branch` to watch a branch other than the default. **Add from Your Repositories** lists your 30 most recently active ones.
+- **Repositories:** paste a repo URL, a clone URL, a link to a workflow or pipeline page, or type `owner/repo` (`group/sub/project` on GitLab). Add `@branch` to pin a branch. You can watch multiple branches of the same repository. Branch lookups refresh after one hour. **Add from Your Repositories** lists your 30 most recently active ones.
 - **Tokens:** GitHub needs a token, either the `gh` suggestion or a fine-grained token with **Actions: Read-only** and **Metadata: Read-only** on the watched repos. GitLab takes an API key, bearer token or token command with the `read_api` scope.
-- **Rate limits:** after the first check, Velto makes one request per repository per check. Ten repositories at the default 30 seconds is 1,200 requests an hour, inside GitHub's 5,000.
+- **Rate limits:** each poll lists GitHub workflows and checks the five most recent completed runs per workflow. GitLab usually needs one request per repository. When an API rate-limits a source, Velto waits until the server permits a retry, or at least one minute if the response has no usable retry time.
 - **Self-hosted:** for GitHub Enterprise set the URL to `https://<host>/api/v3`; for self-hosted GitLab use its address.
 
-A repository that can't be read (renamed, no access) shows as an unknown check with the reason; the other repositories keep working.
+A missing pinned branch shows as an unknown check. Other failures show as per-repository unknown checks when part of the source still works. If every repository fails with the same API or connection error, the source is offline.
 
 ## Alert context
 

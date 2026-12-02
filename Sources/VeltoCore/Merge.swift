@@ -31,12 +31,22 @@ public enum SnapshotMerge {
         next.resolved = prune(previous.resolved, now: now)
         guard case .success(let checked) = result else {
             // A failed check changes nothing but the error: cached alerts and checks stay, marked as such.
-            if case .failure(let error) = result { next.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
+            if case .failure(let error) = result {
+                next.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                next.retryUntil = (error as? FetchError)?.retryUntil
+            }
             return MergeResult(source: next, started: [], ended: [], escalated: [])
         }
-        let fresh = checked.alerts.prefix(alertLimit).map(trimmed)
+        let candidates = checked.retainPreviousAlerts ? checked.alerts + previous.alerts : checked.alerts
+        var ids = Set<String>()
+        var fresh: [Alert] = []
+        for alert in candidates where ids.insert(alert.id).inserted {
+            fresh.append(trimmed(alert))
+            if fresh.count == alertLimit { break }
+        }
         next.checks = checked.checks
         next.count = checked.count
+        next.retryUntil = checked.retryUntil
         let hasBaseline = previous.lastSuccess != nil
         let known = Dictionary(previous.alerts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let previouslySuppressed = Dictionary(previous.suppressedAlerts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -65,9 +75,10 @@ public enum SnapshotMerge {
             }
             return alert
         }
-        let firing = Set(fresh.map(\.id))
+        let firing = ids
         let tracked = previous.alerts + previous.suppressedAlerts.filter { $0.firstSeen != nil }
-        let ended = hasBaseline ? tracked.filter { !firing.contains($0.id) && !suppressed.contains($0.id) } : []
+        let ended = hasBaseline && !checked.retainPreviousAlerts
+            ? tracked.filter { !firing.contains($0.id) && !suppressed.contains($0.id) } : []
         let endedIDs = Set(ended.map(\.id))
         let carried = next.resolved.filter { !firing.contains($0.id) && !endedIDs.contains($0.id) && !suppressed.contains($0.id) }
         next.resolved = Array((ended.map { ResolvedAlert(alert: $0, resolvedAt: now) } + carried).prefix(resolvedLimit))

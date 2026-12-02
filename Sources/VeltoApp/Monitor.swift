@@ -106,12 +106,19 @@ final class Monitor: ObservableObject {
 
     /// The scheduler tick picks up any due source that is not already checking.
     private func refreshDue() {
-        check(config.dueSources(lastPolled: lastPolled, inFlight: inFlight, now: Date()))
+        check(config.dueSources(lastPolled: lastPolled, inFlight: inFlight, now: Date(), retryDeadlines: retryDeadlines))
     }
 
-    private func check(_ sources: [Source]) {
-        guard !sources.isEmpty else { return }
+    private var retryDeadlines: [UUID: Date] {
+        Dictionary(snapshot.sources.compactMap { source in source.retryUntil.map { (source.id, $0) } },
+                   uniquingKeysWith: max)
+    }
+
+    private func check(_ requested: [Source]) {
         let started = Date()
+        let deadlines = retryDeadlines
+        let sources = requested.filter { (deadlines[$0.id] ?? .distantPast) <= started }
+        guard !sources.isEmpty else { return }
         let generation = eventGeneration
         for source in sources { lastPolled[source.id] = started }
         inFlight.formUnion(sources.map(\.id))
