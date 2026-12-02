@@ -50,6 +50,7 @@ final class Monitor: ObservableObject {
     private var refreshWaiters: [CheckedContinuation<Bool, Never>] = []
     private var inFlight: Set<UUID> = []
     private var pendingEditorConfig: Task<Void, Never>?
+    private var pendingSecretDeletes: Set<UUID> = []
     private var pendingEditorSecrets: [UUID: (value: String, write: Task<Void, Never>)] = [:]
     private var lastReminded: [String: Date] = [:]
     /// What `state.json` holds, so it is written only when the reminder map changes.
@@ -79,8 +80,14 @@ final class Monitor: ObservableObject {
         recentEvents = History.load(since: Date().addingTimeInterval(-History.flapWindow))
         savedReminded = Store.loadState().lastReminded
         lastReminded = Reminders.seed(snapshot.sources, now: Date(), keeping: savedReminded)
-        // With an unreadable config the sources are unknown: keep the cached snapshot instead of emptying it.
-        if configError == nil { reconcile() }
+        // With an unreadable config the sources are unknown: keep the cached snapshot instead of emptying it,
+        // and keep every Keychain item.
+        if configError == nil {
+            reconcile()
+            if saved != nil {
+                persist("Keychain") { try Secrets.sweep(keeping: Set(config.sources.filter(\.usesStoredSecret).map(\.id))) }
+            }
+        }
         schedulePauseEnd()
     }
 
@@ -377,7 +384,9 @@ final class Monitor: ObservableObject {
         var copy = config.sources[index]
         copy.id = UUID()
         copy.name = (copy.name.isEmpty ? copy.displayName : copy.name) + " copy"
-        persist("Keychain") { if let secret = try Secrets.read(id) { try Secrets.write(secret, for: copy.id) } }
+        if copy.usesStoredSecret {
+            persist("Keychain") { if let secret = try Secrets.read(id) { try Secrets.write(secret, for: copy.id) } }
+        }
         update { $0.sources.insert(copy, at: index + 1) }
         return copy
     }
@@ -404,6 +413,12 @@ final class Monitor: ObservableObject {
             persist("history.jsonl") { try History.append(closed) }
             recentEvents += closed
         }
+        let secretUsers = Set(config.sources.filter(\.usesStoredSecret).map(\.id))
+        pendingSecretDeletes.subtract(secretUsers)
+        for previous in old.sources where previous.usesStoredSecret && !secretUsers.contains(previous.id) {
+            cancelEditorSecret(for: previous.id)
+            pendingSecretDeletes.insert(previous.id)
+        }
         for source in config.sources {
             guard let before = old.sources.first(where: { $0.id == source.id }) else { continue }
             if Source.serverChanged(before, source) || before.auth != source.auth { cancelEditorSecret(for: source.id) }
@@ -418,7 +433,7 @@ final class Monitor: ObservableObject {
         }
         for removed in old.sources where !config.sources.contains(where: { $0.id == removed.id }) {
             cancelEditorSecret(for: removed.id)
-            persist("Keychain") { try Secrets.delete(removed.id) }
+            pendingSecretDeletes.insert(removed.id)
             config.mutes.removeAll { $0.sourceID == removed.id }
             outages.forget(removed.id)
         }
@@ -484,7 +499,7 @@ final class Monitor: ObservableObject {
         // A broken config is left for the user to fix; saving would replace it with defaults, and the
         // snapshot with one for no sources.
         guard configError == nil else { return false }
-        if pendingEditorConfig == nil { persist("config.json") { try Store.save(config) } }
+        if pendingEditorConfig == nil { saveConfig() }
         return persist("snapshot.json") { try Store.save(snapshot) }
     }
 
@@ -492,7 +507,18 @@ final class Monitor: ObservableObject {
         guard pendingEditorConfig != nil else { return }
         pendingEditorConfig?.cancel()
         pendingEditorConfig = nil
-        if configError == nil { persist("config.json") { try Store.save(config) } }
+        saveConfig()
+    }
+
+    private func saveConfig() {
+        guard configError == nil, persist("config.json", { try Store.save(config) }), !pendingSecretDeletes.isEmpty else { return }
+        // Keep credentials until the new configuration has been saved successfully.
+        persist("Keychain cleanup") {
+            for id in Array(pendingSecretDeletes) {
+                try Secrets.delete(id)
+                pendingSecretDeletes.remove(id)
+            }
+        }
     }
 
     func queueEditorSecret(_ value: String, for id: UUID) {

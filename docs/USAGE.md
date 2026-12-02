@@ -36,7 +36,7 @@ A grouped outage keeps the same alert as the number of affected components chang
 
 **Silence upstream:** for Alertmanager and Grafana Alerting sources, right-click an alert → Silence Upstream (1 hour, 4 hours, until 09:00 tomorrow). The silence matches the alert's exact label set, is created by your macOS user name with the comment "Silenced from Velto", and can be undone for 10 seconds. Prometheus and Mimir rulers don't know which Alertmanager routes their alerts, so the action isn't offered there; use a local snooze instead.
 
-Authentication can be a bearer token, a token command (for example `az account get-access-token --query accessToken -o tsv`, run in your login shell before each check), username and password, or an API key. Each source type offers only the methods its service supports, and API keys are sent the way that service expects. Tokens, passwords and keys are stored in your Keychain, never in the config file. Next to each key field, **Get a key** opens the page where you create one. A token command's token is the last line it prints, so a login shell's greeting before it does no harm. Put credentials under Authentication, not in the URL: a URL like `https://user:pass@host` is not used, and the editor says so.
+Authentication can be a bearer token, a token command (for example `az account get-access-token --query accessToken -o tsv`, run in your login shell before each check), username and password, or an API key. Each source type offers only the methods its service supports, and API keys are sent the way that service expects. Tokens, passwords and keys are stored in your Keychain, never in the config file. Switching a source to **None** or **Token command**, or to a type without authentication, deletes its stored secret, and Velto removes items of sources that no longer exist when it starts. Next to each key field, **Get a key** opens the page where you create one. A token command's token is the last line it prints, so a login shell's greeting before it does no harm. Put credentials under Authentication, not in the URL: a URL like `https://user:pass@host` is not used, and the editor says so.
 
 Mimir and Loki sources without a stored secret fall back to the variables `mimirtool` and `logcli` use, but only for the server those tools point at: `MIMIR_ADDRESS` or `LOKI_ADDR` must name the same scheme, host and port as the source. Basic auth reads `MIMIR_API_USER`/`MIMIR_API_KEY` or `LOKI_USERNAME`/`LOKI_PASSWORD`; bearer and API key auth read `MIMIR_AUTH_TOKEN` or `LOKI_BEARER_TOKEN`.
 
@@ -56,7 +56,7 @@ Choose **Probes** as the source type to check services directly. Use **Add Probe
 
 | Probe | Target | Healthy | Firing |
 |---|---|---|---|
-| HTTP | a full URL | status 200–399 (or your range) | any other status, or no answer |
+| HTTP | a full URL | status 200–399 (or your `expectStatus` range) | any other status, or no answer |
 | TCP port | `host:port` | the port accepts a connection | closed or no answer within 5 s |
 | TLS certificate | `host` or `host:port` | at least 14 days left | warning under 14 days, critical under 7, expired or untrusted |
 | DNS | a host name | it resolves | it doesn't |
@@ -66,6 +66,8 @@ Choose **Probes** as the source type to check services directly. Use **Add Probe
 HTTP probes stop once URLSession delivers the status, so a streaming or slow response body can stay open. URLSession may wait for initial body bytes on some servers. HTTP probes follow redirects by default. To check the first response, set `"followRedirects": false` on the probe in `config.json`. Set `"expectStatus": [302, 302]` if only a 302 should count as up.
 
 Ping supports IPv4 and IPv6. It gives address lookup 3 seconds and tries the other address family if the preferred address gives no reply. It uses macOS's unprivileged ICMP sockets.
+
+Set a custom HTTP status range in the probe JSON, for example `"expectStatus": [200, 299]`. Run `velto source show Probes --json > probes.json`, edit the file, then run `velto source apply probes.json`.
 
 ## This Mac
 
@@ -105,6 +107,8 @@ Choose **Claude plan** under **Add Source → Suggested** (it appears when `~/.c
 **Connect** changes only `statusLine` in `~/.claude/settings.json`. Your previous status line command keeps running: Velto saves the limits, then hands the same input to that command and prints its output. If it fails, takes longer than 2 seconds or prints nothing, Velto prints its own line (`Claude 5h 68% · wk 21%`) instead. Other keys in `settings.json` keep their values, but their order and spacing may change; before the first change Velto copies the whole file to `claude-settings.backup.json` in its folder.
 
 **Disconnect** puts your previous `statusLine` back exactly, or removes the key if there was none. It refuses when the status line was changed since Velto set it. If Velto.app moves, the editor shows **Reconnect**. A build run with `swift run` has no bundled CLI and can't connect.
+
+Run `velto claude disconnect` before `brew uninstall`, or before you delete Velto.app. This restores the previous status-line setting. `brew uninstall --zap velto` disconnects for you and also deletes the tokens and passwords Velto stored in the Keychain.
 
 The numbers update with every Claude Code response. claude.ai usage shows up after the next one.
 
@@ -155,9 +159,9 @@ When an alert carries them, Velto shows the links people need during an incident
 |---|---|
 | Explore | the alert's `generatorURL` with a PromQL `g0.expr`, when the source has an Explore URL and data source (Alertmanager and Grafana sources) |
 | Runbook | annotation `runbook_url`, `runbook` or `playbook` (http and https links only) |
-| Dashboard | annotation `dashboard_url` or `grafana_url`; otherwise Grafana's `__dashboardUid__` and `__panelId__`, opened on the source's dashboard link host (or a Grafana source's URL) |
+| Dashboard | annotation `dashboard_url` or `grafana_url`; otherwise Grafana's `__dashboardUid__` and `__panelId__`, opened on the source's dashboard link host (or a Grafana source's URL). `velto alerts` prints only explicit annotation links |
 | Owner | label `team`, `owner`, `squad` or `service_owner` |
-| Environment | label `env`, `environment`, `cluster` or `tenant` |
+| Environment | label `env`, `environment`, `cluster` or `tenant`; shown after the target and owner and used by the environment filter and `--env` |
 
 Generated Grafana dashboard links keep the Grafana sub-path, such as `/grafana`, when the configured URL or dashboard link includes it.
 
@@ -165,7 +169,7 @@ Generated Grafana dashboard links keep the Grafana sub-path, such as `/grafana`,
 
 ## What changed
 
-An alert Velto first saw in the last 10 minutes is marked **New**, in the menu, the window and `velto alerts`. The first check after installing doesn't mark everything new: alerts that were already firing keep their start time. Alerts that stopped firing in the last hour are listed under **Resolved** on the source's page. Settings has an option to get a notification when alerts resolve (off by default).
+An alert Velto first saw in the last 10 minutes is marked **New**, in the menu, the window and `velto alerts`. The first check after installing, or after a source is switched back on, doesn't mark everything new: alerts that were already firing keep their start time, and alerts whose server reports none aren't marked new either. Alerts that stopped firing in the last hour are listed under **Resolved** on the source's page. Settings has an option to get a notification when alerts resolve (off by default).
 
 ## Filters and grouping
 
@@ -175,7 +179,7 @@ The menu and the window filter by severity and environment; the menu remembers i
 
 ## Snooze and quiet hours
 
-Right-click an alert to snooze it, or every alert with its name in that source, for 1 hour, 4 hours or until 09:00 tomorrow. Notifications have the same buttons. A snoozed alert stays in the list, dimmed, with `snoozed until 14:00`; it doesn't count toward the badge, and the status says how many are snoozed (`All clear · 1 snoozed`). Snoozes are local to Velto: nothing is silenced on your servers.
+Right-click an alert to snooze it, or every alert with its name in that source, for 1 hour, 4 hours or until 09:00 tomorrow. Notifications have the same buttons. A snoozed alert stays in the list, dimmed, with `snoozed until 14:00`; it doesn't count toward the badge, and the menu header and the status detail say how many are snoozed (`All sources healthy · 1 snoozed`). Snoozes are local to Velto: nothing is silenced on your servers.
 
 Quiet hours (Settings) pause notifications during a time window, optionally letting critical alerts through. Counts and status lines are unaffected.
 
@@ -189,7 +193,7 @@ Velto notifies when an alert starts firing. If its severity rises while it is fi
 
 - **Only for:** all alerts, warning and critical, or critical only. Alerts without a severity always notify.
 - **Per source:** each source's editor has **Notify for**: all alerts, critical only, or off.
-- **Sound:** for critical alerts (default), every notification, or never.
+- **Sound:** for critical alerts (default), every notification, or never. Critical reminder summaries follow the critical setting, unreachable sources follow warning, and resolved and recovered notices follow info.
 - **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. The first reminder waits a full interval after Velto sees the alert. Reminder timing survives a restart, paused sources, and outages. A due reminder waits until the source is reachable and notification rules allow it.
 - **Resolved:** optional "Resolved" notices say how long the alert fired. Velto withdraws the firing notification when an alert resolves or Alertmanager suppresses it. Silencing an alert upstream and lifting that silence leave its alert history intact.
 - **Unreachable sources:** optional notice after at least two consecutive failed checks spanning at least 30 seconds or the source’s check interval, whichever is longer. Recovery withdraws the outage notice and sends a new notice if the outage was announced and notifications are allowed.
@@ -278,8 +282,9 @@ Presets:
 velto alerts                      # firing alerts, grouped by source
 velto alerts --severity critical  # only critical
 velto alerts --env prod           # only alerts labeled env, environment, cluster or tenant = prod
-velto alerts --group              # fold same-name alerts: "DiskSpaceLow ×3  postgres-02, -03, -04"
+velto alerts --group              # fold same-name alerts: "DiskSpaceLow ×3  postgres-02, postgres-03, postgres-04"
 velto status                      # "3 firing", "All clear", "2 firing · 1 offline" …
+velto status --format plain       # just the firing count, e.g. "3", for scripts
 velto checks                      # pinned queries, target health and probes (also --source, --json)
 velto history --since 7d          # what fired and resolved, newest first (also --source, --format csv|json)
 velto refresh                     # ask the app to check now, then show the result
@@ -385,7 +390,7 @@ For SwiftBar, use `--format swiftbar` instead: the same menu with an SF Symbol n
 
 ### Waybar
 
-`velto status --format waybar` prints Waybar's JSON with `text`, `tooltip` and a `class` per state (`healthy`, `firing`, `unverified`, `partial`, `stale`, `offline`). `unverified` means nothing is firing but a check returned no data. The CLI is macOS-only for now.
+`velto status --format waybar` prints Waybar's JSON with `text`, `tooltip` and a `class` per state: `healthy`, `firing`, `unverified`, `partial`, `stale`, `offline`, `paused`, `off`, `loading`, `unconfigured` or `unavailable`. `off` means all configured sources are switched off. `unverified` means nothing is firing but a check returned no data; `paused` that every source waits for its network condition; `loading` that no source has been checked yet; `unconfigured` that there are no sources; `unavailable` that the app hasn't written a status yet. The CLI is macOS-only for now.
 
 ## How it works
 

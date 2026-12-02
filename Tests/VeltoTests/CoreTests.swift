@@ -194,6 +194,21 @@ import Testing
         #expect(json?["status"] as? String == "partial" && json?["firing"] as? Int == 2, "json summary")
     }
 
+    @Test("velto alerts prints what USAGE.md promises (#71)") func alertContext() {
+        let disks = ["postgres-02", "postgres-03", "postgres-04"].enumerated().map { index, target in
+            Alert(id: "d\(index)", name: "DiskSpaceLow", severity: .warning, target: target)
+        }
+        let grouped = Render.alerts(snapshot([ok(prod, disks)]), grouped: true, style: .init(color: false), now: now)
+        #expect(grouped.contains("DiskSpaceLow ×3") && grouped.contains("postgres-02, postgres-03, postgres-04"))
+
+        var alert = Alert(id: "e", name: "HighLatency", severity: .critical, target: "api-01")
+        alert.labels = ["team": "platform", "env": "prod"]
+        alert.annotations = ["dashboard_url": "https://grafana.example.com/d/abc"]
+        let text = Render.alerts(snapshot([ok(prod, [alert])]), style: .init(color: false), now: now)
+        #expect(text.contains("api-01 · platform · prod"), "environment after the owner")
+        #expect(text.contains("dashboard: https://grafana.example.com/d/abc"))
+    }
+
     @Test("Format.resets") func resets() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
@@ -202,6 +217,22 @@ import Testing
         #expect(Format.resets(now.addingTimeInterval(42 * 60), now: now, calendar: calendar) == "resets in 42 m")
         let thursday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 9))!
         #expect(Format.resets(thursday, now: now, calendar: calendar) == "resets Thu 09:00")
+    }
+
+    @Test("A first check without start times marks nothing new (#69)") func firstCheckNotNew() {
+        let kuma = Alert(id: "k", name: "Monitor down", severity: .critical)
+        let first = SnapshotMerge.merge(previous: SourceSnapshot(source: prod), result: .success([kuma]), now: now)
+        #expect(!first.source.alerts[0].isNew(now: now))
+        let second = SnapshotMerge.merge(previous: first.source, result: .success([kuma]), now: now.addingTimeInterval(30))
+        #expect(!second.source.alerts[0].isNew(now: now.addingTimeInterval(30)), "still not new on the next check")
+    }
+
+    @Test("Every notice follows the Sound setting (#69)") func noticeSounds() {
+        #expect(NotifySound.critical.plays(for: .reminders), "a reminder summary is about critical alerts")
+        #expect(!NotifySound.critical.plays(for: .unreachable) && !NotifySound.critical.plays(for: .resolved)
+              && !NotifySound.critical.plays(for: .recovered))
+        #expect([Notice.reminders, .unreachable, .resolved, .recovered].allSatisfy { NotifySound.all.plays(for: $0) })
+        #expect([Notice.reminders, .unreachable, .resolved, .recovered].allSatisfy { !NotifySound.never.plays(for: $0) })
     }
 
     @Test("Per-source check intervals") func intervals() throws {
@@ -315,6 +346,25 @@ extension CoreTests {
         #expect(!probes.isBlank, "a probes source has no URL to fill in")
         #expect(!Source(name: "", kind: .thisMac).isBlank)
         #expect(!prod.isBlank)
+    }
+
+    @Test("A cleartext request blocked by ATS gets a short message (#81)") func atsMessage() {
+        let ats = Fetcher.message(for: URLError(.appTransportSecurityRequiresSecureConnection))
+        #expect(ats == "Plain http:// blocked by macOS · use https://")
+        #expect(ats != URLError(.appTransportSecurityRequiresSecureConnection).localizedDescription)
+    }
+
+    @Test("Only a method that reads the Keychain keeps a stored secret (#117)") func storedSecret() {
+        #expect(Source(kind: .prometheus, auth: .bearer).usesStoredSecret)
+        #expect(Source(kind: .prometheus, auth: .basic).usesStoredSecret && Source(kind: .uptimeKuma, auth: .apiKey).usesStoredSecret)
+        #expect(!Source(kind: .prometheus, auth: .none).usesStoredSecret)
+        #expect(!Source(kind: .prometheus, auth: .command).usesStoredSecret)
+        #expect(!Source(kind: .thisMac, auth: .bearer).usesStoredSecret, "a kind without authentication")
+
+        let kept = UUID(), gone = UUID()
+        let orphans = KeychainError.orphans([kept.uuidString, gone.uuidString, "not-a-uuid"], keeping: [kept])
+        #expect(orphans == [gone.uuidString, "not-a-uuid"], "only accounts absent from the config")
+        #expect(KeychainError.orphans([kept.uuidString], keeping: [kept]).isEmpty)
     }
 }
 

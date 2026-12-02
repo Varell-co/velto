@@ -1,7 +1,7 @@
 import Foundation
 
 /// The brand's canonical states. Order of precedence is in `Status.init`.
-public enum Health: String, Codable, Sendable {
+public enum Health: String, Codable, CaseIterable, Sendable {
     /// No snapshot on disk: the app has never run, or the file is unreadable.
     case unavailable
     /// The app runs but no source is configured.
@@ -191,7 +191,7 @@ public enum SourceState: Equatable, Sendable {
     public init(source: Source? = nil, snapshot: SourceSnapshot?, now: Date = Date()) {
         if let source {
             if !source.enabled { self = .off; return }
-            if !source.isComplete { self = .incomplete(source.kind.incompleteHint); return }
+            if !source.isComplete { self = .incomplete(source.incompleteHint); return }
         }
         guard let snapshot else { self = .unchecked; return }
         if let reason = snapshot.pausedReason { self = .paused(reason); return }

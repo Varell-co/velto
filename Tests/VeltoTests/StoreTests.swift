@@ -278,7 +278,7 @@ extension VeltoHome {
             #expect(snap.alerts.count == 1 && snap.alerts[0].annotations.isEmpty, "v0.1.0 snapshot decodes")
 
             let text = Render.alerts(snapshot([ok(prod, [a])]), style: .init(color: false), now: now)
-            #expect(text.contains("platform\n      runbook: https://runbooks.example.com/a\n"), "owner and runbook in alerts output")
+            #expect(text.contains("platform · prod\n      runbook: https://runbooks.example.com/a\n"), "owner, environment and runbook in alerts output")
             let xbar = Render.xbar(snapshot([ok(prod, [a, b])]), cli: "/bin/velto", now: now)
             #expect(xbar.contains("--Runbook | href=https://runbooks.example.com/a") && xbar.contains("--Dashboard | href=https://d.example.com/x"), "xbar submenu links")
         }
@@ -290,7 +290,7 @@ extension VeltoHome {
             let first = SnapshotMerge.merge(previous: SourceSnapshot(source: prod), result: .success([a, b]), now: now)
             #expect(first.started.isEmpty && first.ended.isEmpty, "no baseline, no events")
             #expect(first.source.alerts[0].firstSeen == a.activeAt && !first.source.alerts[0].isNew(now: now), "first check uses activeAt")
-            #expect(first.source.alerts[1].firstSeen == now && first.source.alerts[1].isNew(now: now), "first check without activeAt is now")
+            #expect(first.source.alerts[1].firstSeen == nil && !first.source.alerts[1].isNew(now: now), "first check without activeAt is not new (#69)")
 
             let later = now.addingTimeInterval(60)
             let c = Alert(id: "c", name: "C", severity: .info)

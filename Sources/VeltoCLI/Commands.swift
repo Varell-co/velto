@@ -497,7 +497,10 @@ func applySourceOptions(_ source: inout Source) {
         source.repos.removeAll { CIRepo.matches($0, removing: repo) }
         if source.repos.count == before { fail("no repo \"\(repo)\"") }
     }
-    if let value = option("--watch-targets") { source.watchTargets = onOff(value, "--watch-targets") }
+    if let value = option("--watch-targets") {
+        guard source.kind.supportsScrapeTargets else { fail("--watch-targets is for Prometheus sources") }
+        source.watchTargets = onOff(value, "--watch-targets")
+    }
     for spec in options("--probe") {
         guard let colon = spec.firstIndex(of: ":"), let type = Probe.Kind(rawValue: spec[..<colon].lowercased()) else {
             fail("--probe takes TYPE:TARGET, with TYPE one of " + Probe.Kind.allCases.map(\.rawValue).joined(separator: ", "))
@@ -559,13 +562,6 @@ func applySourceOptions(_ source: inout Source) {
 
 // MARK: Settings
 
-let preferenceKeys: [(key: String, preference: Control.Preference, defaultsKey: String, fallback: Bool)] = [
-    ("notifications", .notifications, "notifyNewAlerts", true),
-    ("menu-bar-count", .menuBarCount, "menuBarCount", true),
-    ("global-shortcut", .globalShortcut, "globalShortcut", false),
-    ("launch-at-login", .launchAtLogin, "", false),
-]
-
 func settingsCommand() {
     let sub = positional()
     if sub == "set" { settingsSet(); return }
@@ -585,8 +581,8 @@ func settingsCommand() {
         ("quiet-critical", config.quietHours.map { $0.allowCritical ? "on" : "off" } ?? "on"),
         ("paused-until", config.notificationsPausedUntil.flatMap { $0 > Date() ? Export.date($0) : nil } ?? "off"),
     ]
-    for item in preferenceKeys where !item.defaultsKey.isEmpty {
-        rows.append((item.key, (defaults?.object(forKey: item.defaultsKey) as? Bool ?? item.fallback) ? "on" : "off"))
+    for preference in Control.Preference.allCases {
+        rows.append((preference.key, (defaults?.object(forKey: preference.defaultsKey) as? Bool ?? preference.fallback) ? "on" : "off"))
     }
     if json {
         print(String(decoding: (try? Store.encoder.encode(Dictionary(uniqueKeysWithValues: rows))) ?? Data(), as: UTF8.self))
@@ -601,8 +597,8 @@ func settingsSet() {
     let key = required("setting")
     let value = required("value")
     done()
-    if let item = preferenceKeys.first(where: { $0.key == key }) {
-        _ = send(.preference(item.preference, onOff(value, key)))
+    if let preference = Control.Preference.allCases.first(where: { $0.key == key }) {
+        _ = send(.preference(preference, onOff(value, key)))
         print("\(key) \(Parse.bool(value)! ? "on" : "off")")
         return
     }
@@ -733,7 +729,8 @@ Options:
   --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO[@BRANCH]  CI sources
   --probe TYPE:TARGET  --remove-probe TARGET                  http, tcp, tls, dns, ping or ssh
   --query PROMQL [--query-name NAME] [--unit percent|bytes|seconds|days] [--below] [--warn N] [--crit N]
-  --remove-query NAME  --watch-targets on|off                 Prometheus and Mimir
+  --remove-query NAME                                        Prometheus and Mimir
+  --watch-targets on|off                                     Prometheus
   --metric cpu|disk|battery=on|off|WARN/CRIT  --metric memory|thermal=on|off   This Mac
   --warn N --crit N --limits on|off                           ChatGPT and Claude plans (% used)
 """

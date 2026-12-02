@@ -62,7 +62,7 @@ public enum SnapshotMerge {
         next.alerts = fresh.map { alert in
             var alert = alert
             if let before = known[alert.id] {
-                alert.firstSeen = before.firstSeen ?? previous.lastSuccess ?? now
+                alert.firstSeen = before.firstSeen
                 if alert.severity < before.severity { escalated.append(alert) }
             } else if let before = previouslySuppressed[alert.id] {
                 alert.firstSeen = before.firstSeen ?? alert.activeAt ?? now
@@ -70,8 +70,8 @@ public enum SnapshotMerge {
                 alert.firstSeen = now
                 started.append(alert)
             } else {
-                // First check ever: an alert that has fired for hours is not "new" just because Velto is.
-                alert.firstSeen = alert.activeAt ?? now
+                // A first check without an upstream start time cannot establish when the alert began.
+                alert.firstSeen = alert.activeAt
             }
             return alert
         }
