@@ -110,6 +110,8 @@ Choose **Claude plan** under **Add Source → Suggested** (it appears when `~/.c
 
 Run `velto claude disconnect` before `brew uninstall`, or before you delete Velto.app. This restores the previous status-line setting. `brew uninstall --zap velto` disconnects for you and also deletes the tokens and passwords Velto stored in the Keychain.
 
+Use **Settings → Remove All Data…** to clear Velto's sources, preferences, routing, history and both sets of Keychain credentials before quitting. It disables Open at Login and restores a status line Velto still manages. Export any sources you want to keep first.
+
 The numbers update with every Claude Code response. claude.ai usage shows up after the next one.
 
 ### LiteLLM key budget

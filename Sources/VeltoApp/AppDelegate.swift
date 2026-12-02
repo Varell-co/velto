@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var subscriptions = Set<AnyCancellable>()
     private var clock: Timer?
     private let network = NetworkGate()
+    private var didRemoveData = false
     private lazy var hotKey = HotKey { [weak self] in self?.toggleMenu() }
     private lazy var remote = RemoteControl(
         monitor: monitor,
@@ -42,8 +43,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static let menuBarCountKey = "menuBarCount"
 
     func applicationWillTerminate(_ notification: Notification) {
-        monitor.flushEditorWrites()
+        if !didRemoveData { monitor.flushEditorWrites() }
         remote.stop()
+    }
+
+    private func removeDataAndQuit() throws {
+        guard Bundle.main.bundleIdentifier == Store.bundleID,
+              ProcessInfo.processInfo.environment["VELTO_HOME"]?.isEmpty != false else {
+            throw SourceError("Open the installed app with its default data folder to remove Velto data.")
+        }
+        if FileManager.default.fileExists(atPath: Store.claudeStatusLineURL.path) {
+            do { try ClaudeSettings.disconnect() }
+            catch ClaudeSettings.Failure.changedByHand {
+                // A user-edited status line belongs to the user. An unreadable record is different.
+                guard ClaudeSettings.loadRecord() != nil else { throw ClaudeSettings.Failure.changedByHand }
+            }
+        }
+        try Secrets.sweep(keeping: [])
+        try Secrets.sweep(service: WebhookKeychain.service, keeping: [])
+        try LoginItem.removeRegistration()
+        try Store.removeAppData()
+        didRemoveData = true
+        mainWindow?.setFrameAutosaveName("")
+        UserDefaults.standard.removePersistentDomain(forName: Store.bundleID)
+        notifier.removeAllNotifications()
+        NSApp.terminate(nil)
     }
 
     /// Links in the menu and the main window come from servers: only http(s) ones open.
@@ -262,7 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if mainWindow == nil {
             let actions = MainWindowActions(
                 showMenu: { [weak self] in self?.showMenu(on: .root) },
-                open: { AppDelegate.openWeb($0) })
+                open: { AppDelegate.openWeb($0) },
+                removeData: { [weak self] in try self?.removeDataAndQuit() })
             let hosting = NSHostingController(rootView: MainView(monitor: monitor, navigation: navigation, notifier: notifier,
                                                                 actions: actions, eventRouter: eventRouter))
             let window = NSWindow(contentViewController: hosting)

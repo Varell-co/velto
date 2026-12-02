@@ -59,6 +59,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center?.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
+    func removeAllNotifications() {
+        center?.removeAllPendingNotificationRequests()
+        center?.removeAllDeliveredNotifications()
+    }
+
     /// Whether macOS lets Velto notify at all. Nil when running without an app bundle.
     func authorization() async -> UNAuthorizationStatus? {
         guard let center else { return nil }

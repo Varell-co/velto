@@ -14,4 +14,11 @@ enum LoginItem {
         defer { _ = isEnabled }
         if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
     }
+
+    static func removeRegistration() throws {
+        switch SMAppService.mainApp.status {
+        case .enabled, .requiresApproval: try setEnabled(false)
+        default: break
+        }
+    }
 }

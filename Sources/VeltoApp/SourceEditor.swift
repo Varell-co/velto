@@ -884,6 +884,7 @@ private struct ThresholdField: View {
 struct SettingsForm: View {
     @ObservedObject var monitor: Monitor
     let notifier: Notifier
+    let removeData: (() throws -> Void)?
     @AppStorage(Notifier.enabledKey) private var notify = true
     @AppStorage(AppDelegate.menuBarCountKey) private var menuBarCount = true
     @AppStorage(HotKey.enabledKey) private var globalShortcut = false
@@ -892,6 +893,8 @@ struct SettingsForm: View {
     @State private var authorization: UNAuthorizationStatus?
     @State private var backupNote: String?
     @State private var testResult: String?
+    @State private var confirmRemoval = false
+    @State private var removalError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -1075,6 +1078,24 @@ struct SettingsForm: View {
                     GlassRow(label: "Import sources", detail: "From ~/.config/pulse/config.toml") {
                         Button("Import") { monitor.importFromPulse() }.buttonStyle(GlassButtonStyle())
                     }
+                }
+            }
+
+            if let removeData {
+                GlassSection(title: "Remove data") {
+                    GlassRow(label: "Remove all data", detail: removalError ?? "Erase Velto settings, sources, history and stored credentials, then quit.") {
+                        Button("Remove All Data…", role: .destructive) { confirmRemoval = true }
+                            .buttonStyle(GlassButtonStyle())
+                    }
+                }
+                .alert("Remove all Velto data?", isPresented: $confirmRemoval) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Remove All Data and Quit", role: .destructive) {
+                        do { try removeData() }
+                        catch { removalError = "Removal did not finish. Some data may already be gone. \(error.localizedDescription)" }
+                    }
+                } message: {
+                    Text("This permanently removes Velto's local data and Keychain credentials. Velto disables Open at Login and restores a status line it still manages.")
                 }
             }
 

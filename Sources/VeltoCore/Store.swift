@@ -62,6 +62,26 @@ public enum Store {
 
     public static func save(_ deliveries: [DeliveryRecord]) throws { try write(deliveries, to: deliveriesURL) }
 
+    /// Delete only files Velto owns, including when its data folder is shared with other files.
+    /// Keep the instance lock in place until the app has quit.
+    public static func removeAppData(in folder: URL = directory) throws {
+        let files = [configURL, snapshotURL, historyURL, stateURL, routingURL, deliveriesURL,
+                     claudeUsageURL, claudeStatusLineURL, claudeSettingsBackupURL, ControlSocket.tokenURL]
+        let manager = FileManager.default
+        for file in files {
+            let url = folder.appendingPathComponent(file.lastPathComponent)
+            do {
+                let attributes = try manager.attributesOfItem(atPath: url.path)
+                guard attributes[.type] as? FileAttributeType != .typeDirectory else {
+                    throw CocoaError(.fileWriteInvalidFileName, userInfo: [NSURLErrorKey: url])
+                }
+                try manager.removeItem(at: url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                continue
+            }
+        }
+    }
+
     private static func read<T: Decodable>(_ type: T.Type, from url: URL) throws -> T? {
         do { return try decoder.decode(type, from: Data(contentsOf: url)) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }

@@ -327,6 +327,23 @@ extension VeltoHome.StoreTests {
         return dir
     }
 
+    @Test("Reset removes Velto data while retaining the instance lock and unrelated files")
+    func removeAppData() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let files = ["config.json", "snapshot.json", "history.jsonl", "state.json", "routing.json", "deliveries.json",
+                     "claude-usage.json", "claude-statusline.json", "claude-settings.backup.json", "control.token"]
+        let kept = ["velto.lock", "my-export.json"]
+        for name in files + kept { try Data("test".utf8).write(to: dir.appendingPathComponent(name)) }
+        try Store.removeAppData(in: dir)
+        try Store.removeAppData(in: dir)
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: dir.path)) == Set(kept))
+        let unexpectedDirectory = dir.appendingPathComponent("config.json")
+        try FileManager.default.createDirectory(at: unexpectedDirectory, withIntermediateDirectories: false)
+        #expect(throws: CocoaError.self) { try Store.removeAppData(in: dir) }
+        #expect(FileManager.default.fileExists(atPath: unexpectedDirectory.path))
+    }
+
     @Test("Unreadable config and settings throw; missing ones don't (#55)") func unreadable() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

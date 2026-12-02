@@ -51,6 +51,7 @@ final class MainNavigation: ObservableObject {
 struct MainWindowActions {
     var showMenu: () -> Void
     var open: (URL) -> Void
+    var removeData: (() throws -> Void)? = nil
 }
 
 /// The app window, in the dark glass style: a branded sidebar and pages that carry their own header.
@@ -91,7 +92,7 @@ struct MainView: View {
                         RoutingPage(router: eventRouter, monitor: monitor)
                     }
                 }
-            case .settings: SettingsPage(monitor: monitor, notifier: notifier, header: header)
+            case .settings: SettingsPage(monitor: monitor, notifier: notifier, header: header, removeData: actions.removeData)
             }
         }
         .id(navigation.pane)
@@ -1206,10 +1207,11 @@ private struct SettingsPage: View {
     @ObservedObject var monitor: Monitor
     let notifier: Notifier
     let header: HeaderActions
+    let removeData: (() throws -> Void)?
 
     var body: some View {
         Page(title: "Settings", subtitle: "Checking, notifications, snoozes and backup") { header } content: {
-            SettingsForm(monitor: monitor, notifier: notifier)
+            SettingsForm(monitor: monitor, notifier: notifier, removeData: removeData)
                 .frame(maxWidth: 720, alignment: .leading)
         }
     }
