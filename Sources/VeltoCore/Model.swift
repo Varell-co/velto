@@ -235,8 +235,13 @@ public enum NetworkCondition: Codable, Hashable, Sendable {
     /// Accepts a bare host or a pasted URL.
     public static func hostName(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.contains("://"), let host = URL(string: trimmed)?.host { return host }
-        return trimmed.split(separator: "/").first.map(String.init)?.split(separator: ":").first.map(String.init) ?? trimmed
+        let host = (trimmed.contains("://") ? URL(string: trimmed)?.host : nil)
+            ?? trimmed.split(separator: "/").first.map(String.init) ?? trimmed
+        if host.hasPrefix("["), let close = host.firstIndex(of: "]") {
+            return String(host[host.index(after: host.startIndex)..<close])
+        }
+        let parts = host.split(separator: ":", omittingEmptySubsequences: false)
+        return parts.count == 2 ? String(parts[0]) : host
     }
 }
 

@@ -222,12 +222,29 @@ public enum Fetcher {
         try await exchange(request, for: source, respectRateLimit: false)
     }
 
-    private static func exchange(_ request: URLRequest, for source: Source, respectRateLimit: Bool) async throws -> (Data, Int) {
+    /// Reads the status and cancels the download once URLSession delivers the response.
+    static func probeStatus(_ request: URLRequest, skipTLSVerify: Bool, followRedirects: Bool) async throws -> Int {
+        let session = session(skipTLSVerify: skipTLSVerify, followRedirects: followRedirects)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (bytes, answer) = try await session.bytes(for: request)
+            bytes.task.cancel()
+            guard let response = answer as? HTTPURLResponse else { throw FetchError.unexpectedResponse }
+            return response.statusCode
+        } catch let error as URLError { throw FetchError.transport(message(for: error)) }
+    }
+
+    private static func session(skipTLSVerify: Bool, followRedirects: Bool = true) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 20
-        let delegate = source.skipTLSVerify ? TrustAllDelegate() : nil
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let delegate = skipTLSVerify || !followRedirects
+            ? SessionDelegate(skipTLSVerify: skipTLSVerify, followRedirects: followRedirects) : nil
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
+    private static func exchange(_ request: URLRequest, for source: Source, respectRateLimit: Bool) async throws -> (Data, Int) {
+        let session = session(skipTLSVerify: source.skipTLSVerify)
         defer { session.finishTasksAndInvalidate() }
         do {
             let (bytes, answer) = try await session.bytes(for: request)
@@ -291,11 +308,23 @@ public enum Fetcher {
     }
 }
 
-/// Only used when the user ticks "Skip TLS verification" for a self-signed source.
-private final class TrustAllDelegate: NSObject, URLSessionDelegate {
+private final class SessionDelegate: NSObject, URLSessionTaskDelegate {
+    let skipTLSVerify: Bool
+    let followRedirects: Bool
+
+    init(skipTLSVerify: Bool, followRedirects: Bool) {
+        self.skipTLSVerify = skipTLSVerify
+        self.followRedirects = followRedirects
+    }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        guard skipTLSVerify, challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else { return (.performDefaultHandling, nil) }
         return (.useCredential, URLCredential(trust: trust))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        followRedirects ? request : nil
     }
 }

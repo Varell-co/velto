@@ -58,12 +58,14 @@ Choose **Probes** as the source type to check services directly. Use **Add Probe
 |---|---|---|---|
 | HTTP | a full URL | status 200–399 (or your range) | any other status, or no answer |
 | TCP port | `host:port` | the port accepts a connection | closed or no answer within 5 s |
-| TLS certificate | `host` or `host:port` | more than 14 days left | warning under 14 days, critical under 7 or untrusted |
+| TLS certificate | `host` or `host:port` | at least 14 days left | warning under 14 days, critical under 7, expired or untrusted |
 | DNS | a host name | it resolves | it doesn't |
 | Ping | a host or address | all 3 echo requests answered | some lost (warning), all lost (critical) |
 | SSH | `host` or `host:port` (22) | an `SSH-` banner within 5 s; shows the server version | no banner, or the port is closed |
 
-Ping needs no root: it uses macOS's unprivileged ICMP sockets.
+HTTP probes stop once URLSession delivers the status, so a streaming or slow response body can stay open. URLSession may wait for initial body bytes on some servers. HTTP probes follow redirects by default. To check the first response, set `"followRedirects": false` on the probe in `config.json`. Set `"expectStatus": [302, 302]` if only a 302 should count as up.
+
+Ping supports IPv4 and IPv6. It gives address lookup 3 seconds and tries the other address family if the preferred address gives no reply. It uses macOS's unprivileged ICMP sockets.
 
 ## This Mac
 

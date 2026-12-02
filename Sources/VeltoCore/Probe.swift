@@ -37,14 +37,17 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
     public var target: String
     /// HTTP only: the statuses that count as up. Default 200...399.
     public var expectStatus: ClosedRange<Int>?
+    /// HTTP only: judge the final response by default. When off, judge the first status.
+    public var followRedirects: Bool
     /// TLS only: days left that turn the check warn and crit.
     public var warnDays: Int
     public var critDays: Int
 
     public init(id: UUID = UUID(), name: String = "", type: Kind = .http, target: String = "", expectStatus: ClosedRange<Int>? = nil,
-                warnDays: Int = 14, critDays: Int = 7) {
+                warnDays: Int = 14, critDays: Int = 7, followRedirects: Bool = true) {
         self.id = id; self.name = name; self.type = type; self.target = target; self.expectStatus = expectStatus
         self.warnDays = warnDays; self.critDays = critDays
+        self.followRedirects = followRedirects
     }
 
     public init(from decoder: Decoder) throws {
@@ -55,6 +58,7 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
         type = try c.decodeIfPresent(Kind.self, forKey: .type) ?? d.type
         target = try c.decodeIfPresent(String.self, forKey: .target) ?? d.target
         expectStatus = try c.decodeIfPresent(ClosedRange<Int>.self, forKey: .expectStatus)
+        followRedirects = try c.decodeIfPresent(Bool.self, forKey: .followRedirects) ?? d.followRedirects
         warnDays = try c.decodeIfPresent(Int.self, forKey: .warnDays) ?? d.warnDays
         critDays = try c.decodeIfPresent(Int.self, forKey: .critDays) ?? d.critDays
     }
@@ -70,6 +74,19 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
 
     public func tlsState(daysLeft: Int) -> CheckState {
         daysLeft < critDays ? .crit : daysLeft < warnDays ? .warn : .ok
+    }
+
+    func tlsCheck(expiry: Date?, trustError: String?, now: Date) -> Check {
+        let days = expiry.map { Int(($0.timeIntervalSince(now) / 86400).rounded(.down)) }
+        if let expiry, let days, days < 0 {
+            let date = expiry.formatted(date: .abbreviated, time: .shortened)
+            return check(.crit, "expired", value: Double(days), message: "Expired on \(date)")
+        }
+        if let trustError { return check(.crit, "untrusted", message: trustError) }
+        guard let days else {
+            return check(.unknown, "unreadable", message: "Could not read the certificate's expiry date")
+        }
+        return check(tlsState(daysLeft: days), days == 1 ? "1 day" : "\(days) days", value: Double(days))
     }
 
     /// "host:port" with an optional scheme or IPv6 brackets. `defaultPort` fills in a bare host.
@@ -103,8 +120,7 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
 
     /// "OpenSSH_9.6p1" from `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3`; nil when it isn't an SSH banner.
     public static func sshVersion(banner: String) -> String? {
-        let line = banner.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        guard line.hasPrefix("SSH-") else { return nil }
+        guard let line = banner.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("SSH-") }) else { return nil }
         let parts = line.split(separator: "-", maxSplits: 2)
         guard parts.count == 3, let software = parts[2].split(separator: " ").first else { return nil }
         return String(software)
@@ -171,11 +187,10 @@ public enum ProbeRunner {
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.setValue("Velto", forHTTPHeaderField: "User-Agent")
-        let source = Source(kind: .probes, skipTLSVerify: skipTLSVerify)
-        let start = Date()
+        let start = DispatchTime.now()
         do {
-            let (_, status) = try await Fetcher.exchange(request, for: source)
-            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            let status = try await Fetcher.probeStatus(request, skipTLSVerify: skipTLSVerify, followRedirects: probe.followRedirects)
+            let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             return probe.check(probe.statusIsUp(status) ? .ok : .crit, "\(status) · \(ms) ms", value: Double(status))
         } catch {
             return probe.check(.crit, "down", message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
@@ -220,15 +235,11 @@ public enum ProbeRunner {
         request.httpMethod = "HEAD"
         _ = try? await session.data(for: request) // cancelled on purpose once the certificate is in hand
         guard let trust = capture.trust else { return probe.check(.crit, "no TLS", message: "No TLS handshake with \(host):\(port)") }
-        if !skipTLSVerify, !SecTrustEvaluateWithError(trust, nil) {
-            return probe.check(.crit, "untrusted", message: "The certificate chain is not trusted")
-        }
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
-              let expiry = notAfter(leaf) else {
-            return probe.check(.unknown, "unreadable", message: "Could not read the certificate's expiry date")
-        }
-        let days = Int((expiry.timeIntervalSince(now) / 86400).rounded(.down))
-        return probe.check(probe.tlsState(daysLeft: days), days < 0 ? "expired" : days == 1 ? "1 day" : "\(days) days", value: Double(days))
+        let expiry = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first.flatMap(notAfter)
+        var error: CFError?
+        let reason = skipTLSVerify || SecTrustEvaluateWithError(trust, &error)
+            ? nil : error.map { ($0 as Error).localizedDescription } ?? "The certificate chain is not trusted"
+        return probe.tlsCheck(expiry: expiry, trustError: reason, now: now)
     }
 
     static func notAfter(_ certificate: SecCertificate) -> Date? {
@@ -241,58 +252,63 @@ public enum ProbeRunner {
     static func dns(_ probe: Probe, timeout: TimeInterval = 5) async -> Check {
         let host = NetworkCondition.hostName(probe.target)
         guard !host.isEmpty else { return probe.check(.unknown, "invalid target") }
-        let address: String? = await withCheckedContinuation { continuation in
+        let address = await resolve(host, timeout: timeout, with: { Pinger.resolve($0) })?.first?.name
+        return address.map { probe.check(.ok, $0) } ?? probe.check(.crit, "no answer", message: "\(host) did not resolve")
+    }
+
+    private static func resolve(_ host: String, timeout: TimeInterval,
+                                with resolver: @escaping @Sendable (String) -> [Pinger.Address]) async -> [Pinger.Address]? {
+        await withCheckedContinuation { continuation in
             let once = Once()
             DispatchQueue.global(qos: .utility).async {
-                var result: UnsafeMutablePointer<addrinfo>?
-                var text: String?
-                if getaddrinfo(host, nil, nil, &result) == 0, let first = result {
-                    var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    if getnameinfo(first.pointee.ai_addr, first.pointee.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
-                        text = String(cString: buffer)
-                    }
-                    freeaddrinfo(result)
-                }
-                if once.claim() { continuation.resume(returning: text) }
+                let addresses = resolver(host)
+                if once.claim() { continuation.resume(returning: addresses) }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                 if once.claim() { continuation.resume(returning: nil) }
             }
         }
-        return address.map { probe.check(.ok, $0) } ?? probe.check(.crit, "no answer", message: "\(host) did not resolve")
     }
 }
 
 extension ProbeRunner {
     /// Three ICMP echo requests, 200 ms apart, each waiting up to 1 s. Uses an unprivileged ICMP datagram
     /// socket, so it needs no root.
-    static func ping(_ probe: Probe, count: Int = 3) async -> Check {
+    static func ping(_ probe: Probe, count: Int = 3, resolveTimeout: TimeInterval = 3,
+                     resolver: @escaping @Sendable (String) -> [Pinger.Address] = { Pinger.resolve($0) }) async -> Check {
         let host = NetworkCondition.hostName(probe.target)
         guard !host.isEmpty else { return probe.check(.unknown, "invalid target", message: "Use a host name or address, e.g. 192.168.1.1") }
-        let result: Result<[Double], PingError> = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: Pinger.run(host: host, count: count)) }
+        guard let addresses = await resolve(host, timeout: resolveTimeout, with: resolver), !addresses.isEmpty else {
+            return probe.check(.crit, "no answer", message: "\(host) did not resolve")
+        }
+        let result: Result<Pinger.Replies, PingError> = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: Pinger.run(addresses: addresses, count: count)) }
         }
         switch result {
-        case .failure(.resolve): return probe.check(.crit, "no answer", message: "\(host) did not resolve")
         case .failure(.socket(let reason)): return probe.check(.unknown, "error", message: reason)
-        case .success(let times):
+        case .success(let replies):
+            let times = replies.times
             let loss = Int((Double(count - times.count) / Double(count) * 100).rounded())
             let state = Probe.pingState(sent: count, received: times.count)
-            guard !times.isEmpty else { return probe.check(state, "100% loss", message: "No reply from \(host)") }
+            guard !times.isEmpty else {
+                return probe.check(state, "100% loss", message: "No reply from \(replies.address)")
+            }
             let average = times.reduce(0, +) / Double(times.count)
             return probe.check(state, "\(Int(average.rounded())) ms · \(loss)% loss", value: average,
-                               message: loss > 0 ? "\(count - times.count) of \(count) lost" : nil)
+                               message: loss > 0 ? "\(replies.address) · \(count - times.count) of \(count) lost" : replies.address)
         }
     }
 
-    /// Connects and reads the server's identification line, which every SSH server sends first.
+    /// Reads the server's complete identification line after any greeting, up to 4 KB.
     static func ssh(_ probe: Probe, timeout: TimeInterval = 5) async -> Check {
         guard let (host, port) = Probe.hostAndPort(probe.target, defaultPort: 22) else {
             return probe.check(.unknown, "invalid target", message: "Use host or host:port, e.g. host.example.com:22")
         }
-        enum Outcome { case closed, silent(Int), banner(String, Int) }
+        enum Outcome { case closed, silent, nonSSH, banner(String, Int) }
         let start = Date()
         let connected = Flag()
+        let receivedData = Flag()
+        let noBanner: @Sendable () -> Outcome = { receivedData.value == nil ? .silent : .nonSSH }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         let outcome: Outcome = await withCheckedContinuation { continuation in
             let once = Once()
@@ -301,9 +317,8 @@ extension ProbeRunner {
                 case .ready:
                     let ms = Int(Date().timeIntervalSince(start) * 1000)
                     connected.set(ms)
-                    connection.receive(minimumIncompleteLength: 1, maximumLength: 256) { data, _, _, _ in
-                        let text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
-                        if once.claim() { continuation.resume(returning: text.isEmpty ? .silent(ms) : .banner(text, ms)) }
+                    readSSHVersion(connection, buffer: Data(), receivedData: receivedData) { version in
+                        if once.claim() { continuation.resume(returning: version.map { .banner($0, ms) } ?? noBanner()) }
                     }
                 case .failed, .waiting, .cancelled: if once.claim() { continuation.resume(returning: .closed) }
                 default: break
@@ -311,37 +326,105 @@ extension ProbeRunner {
             }
             connection.start(queue: .global(qos: .utility))
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                if once.claim() { continuation.resume(returning: connected.value.map { .silent($0) } ?? .closed) }
+                if once.claim() { continuation.resume(returning: connected.value == nil ? .closed : noBanner()) }
             }
         }
         connection.cancel()
         switch outcome {
         case .closed: return probe.check(.crit, "closed", message: "No connection to \(host):\(port)")
         case .silent: return probe.check(.crit, "no banner", message: "\(host):\(port) sent no SSH banner within \(Int(timeout))s")
-        case .banner(let text, let ms):
-            guard let version = Probe.sshVersion(banner: text) else {
-                return probe.check(.crit, "no banner", message: "\(host):\(port) is not an SSH server")
-            }
+        case .nonSSH: return probe.check(.crit, "no banner", message: "\(host):\(port) is not an SSH server")
+        case .banner(let version, let ms):
             return probe.check(.ok, "\(version) · \(ms) ms", value: Double(ms))
+        }
+    }
+
+    private static func readSSHVersion(_ connection: NWConnection, buffer: Data, receivedData: Flag,
+                                       completion: @escaping @Sendable (String?) -> Void) {
+        let remaining = 4096 - buffer.count
+        connection.receive(minimumIncompleteLength: 1, maximumLength: min(remaining, 512)) { data, _, complete, error in
+            var received = buffer
+            if let data, !data.isEmpty {
+                receivedData.set(1)
+                received.append(data)
+            }
+            if let newline = received.lastIndex(of: 10),
+               let version = Probe.sshVersion(banner: String(decoding: received[...newline], as: UTF8.self)) {
+                completion(version)
+            } else if complete || error != nil || received.count >= 4096 {
+                completion(nil)
+            } else {
+                readSSHVersion(connection, buffer: received, receivedData: receivedData, completion: completion)
+            }
         }
     }
 }
 
-enum PingError: Error { case resolve, socket(String) }
+enum PingError: Error { case socket(String) }
 
 /// Blocking ICMP echo over a `SOCK_DGRAM` socket. Run off the main thread.
 enum Pinger {
-    static func run(host: String, count: Int) -> Result<[Double], PingError> {
+    struct Address: Sendable {
+        let family: Int32
+        let storage: sockaddr_storage
+        let length: socklen_t
+        let name: String
+    }
+
+    struct Replies {
+        let address: String
+        let times: [Double]
+    }
+
+    static func resolve(_ host: String) -> [Address] {
         var hints = addrinfo()
         hints.ai_socktype = SOCK_DGRAM
         var list: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return .failure(.resolve) }
+        guard getaddrinfo(host, nil, &hints, &list) == 0, let list else { return [] }
         defer { freeaddrinfo(list) }
-        let family = first.pointee.ai_family
+        var addresses: [Address] = []
+        var next: UnsafeMutablePointer<addrinfo>? = list
+        while let current = next {
+            let info = current.pointee
+            next = info.ai_next
+            guard info.ai_family == AF_INET || info.ai_family == AF_INET6,
+                  let socketAddress = info.ai_addr,
+                  info.ai_addrlen <= MemoryLayout<sockaddr_storage>.size else { continue }
+            var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(socketAddress, info.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            var address = sockaddr_storage()
+            memcpy(&address, socketAddress, Int(info.ai_addrlen))
+            addresses.append(Address(family: info.ai_family, storage: address, length: info.ai_addrlen, name: String(cString: buffer)))
+        }
+        return addresses
+    }
+
+    static func candidateIndices(families: [Int32]) -> [Int] {
+        var seen: Set<Int32> = []
+        return families.indices.filter { seen.insert(families[$0]).inserted }
+    }
+
+    static func run(addresses: [Address], count: Int) -> Result<Replies, PingError> {
+        var noReply: [String] = []
+        var failure = PingError.socket("No ICMP address available")
+        for index in candidateIndices(families: addresses.map(\.family)) {
+            let candidate = addresses[index]
+            switch echo(candidate, count: count) {
+            case .success(let times) where !times.isEmpty:
+                return .success(Replies(address: candidate.name, times: times))
+            case .success:
+                noReply.append(candidate.name)
+            case .failure(let error):
+                failure = error
+            }
+        }
+        return noReply.isEmpty ? .failure(failure) : .success(Replies(address: noReply.joined(separator: ", "), times: []))
+    }
+
+    private static func echo(_ candidate: Address, count: Int) -> Result<[Double], PingError> {
+        let family = candidate.family
         let v6 = family == AF_INET6
-        var address = sockaddr_storage()
-        memcpy(&address, first.pointee.ai_addr, Int(first.pointee.ai_addrlen))
-        let length = first.pointee.ai_addrlen
+        var address = candidate.storage
 
         let fd = socket(family, SOCK_DGRAM, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP)
         guard fd >= 0 else { return .failure(.socket(String(cString: strerror(errno)))) }
@@ -358,7 +441,7 @@ enum Pinger {
             let start = Date()
             let sent = packet.withUnsafeBytes { bytes in
                 withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    sendto(fd, bytes.baseAddress, bytes.count, 0, $0, length)
+                    sendto(fd, bytes.baseAddress, bytes.count, 0, $0, candidate.length)
                 } }
             }
             guard sent == packet.count else { continue }

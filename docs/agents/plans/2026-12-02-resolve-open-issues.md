@@ -308,20 +308,20 @@ Dependencies: Phase 7
 Ping fixes land together in order #52, #87, #109. #107 and #34 share one probe HTTP path. #34 adds a follow-redirects option, default on for existing probes.
 
 **Tasks**:
-- [ ] #52 **IPv6 host cut at first colon** - `Model.swift` `NetworkCondition.hostName`: handle `[addr]`/`[addr]:port` (return bracket content); return unchanged if value has more than one colon (or inet_pton AF_INET6 accepts it); strip :port only when exactly one colon. Test: `Tests/VeltoTests/ProbeTests.swift` - hostName("::1")=="::1", "[::1]"=="::1", "2001:db8::1" unchanged, "[2001:db8::1]:80"=="2001:db8::1", "host:9090"=="host".
-- [ ] #87 **Ping getaddrinfo has no timeout** - `Probe.swift` `ProbeRunner.ping` / `Pinger.run`: race the resolve against a ~3s Once+asyncAfter timer (as `ProbeRunner.dns`), return .failure(.resolve) on timeout; ideally one shared resolve helper with dns and NetworkGate. Test: `Tests/VeltoTests/ProbeTests.swift` - injectable resolver that blocks 10s; ping returns "no answer" within about 4s.
-- [ ] #109 **Ping tries only first address** - `Probe.swift` `Pinger.run`: walk the addrinfo list (ai_next); if first address gets no reply or sendto fails, retry first address of the other family; include pinged address in message. Test: `Tests/VeltoTests/ProbeTests.swift` - extract pure address-ordering helper; given [v6,v4] list it yields one candidate per family, v6 first.
-- [ ] #107 **HTTP probe waits for full body** - `Probe.swift` `ProbeRunner.http` (via `Fetch.swift` `Fetcher.exchange`): use URLSession.bytes(for:) (or delegate didReceive response), decide on headers, cancel task, take ms at that point; keep skipTLSVerify delegate. Test: `Tests/VeltoTests/ProbeTests.swift` - local server sends 200 headers then holds body open; probe is ok with status 200, not "down".
-- [ ] #34 **HTTP probe always follows redirects** - `Probe.swift` `Probe` model + `ProbeRunner.http`, `Fetch.swift` `Fetcher.exchange`: add optional per-probe followRedirects (default true, Codable-decoded with default) and a URLSessionTaskDelegate whose willPerformHTTPRedirection returns nil when off; document in docs/USAGE.md. Test: `Tests/VeltoTests/ProbeTests.swift` - local server returns 302; followRedirects=false with expectStatus 302 is ok; legacy JSON decodes to true.
-- [ ] #89 **SSH banner preceded by other lines** - `Probe.swift` `Probe.sshVersion` and `ProbeRunner.ssh`: sshVersion picks first line with "SSH-" prefix; ssh loops receive, accumulating until an SSH- line is complete, 5s timeout or ~4 KB cap. Test: `Tests/VeltoTests/ProbeTests.swift` - sshVersion("Welcome\nSSH-2.0-OpenSSH_9\n") == "OpenSSH_9" style result; "hello\n" == nil.
-- [ ] #37 **TLS expired shown as untrusted** - `Probe.swift` `ProbeRunner.tls`: read leaf notAfter before trust check and report "expired" (days<0) first; pass a CFError to SecTrustEvaluateWithError and put its localizedDescription in message. Test: `Tests/VeltoTests/ProbeTests.swift` - extract pure helper (expiry, trustFailed, now) -> Check; expired leaf plus failed trust yields label "expired" crit, not "untrusted".
-- [ ] Every task above lands with its named test in the same commit (Swift Testing, `Tests/VeltoTests`); the test fails before the change
-- [ ] Update `docs/USAGE.md` / README where behaviour changes
+- [x] #52 **IPv6 host cut at first colon** - `Model.swift` `NetworkCondition.hostName`: handle `[addr]`/`[addr]:port` (return bracket content); return unchanged if value has more than one colon (or inet_pton AF_INET6 accepts it); strip :port only when exactly one colon. Test: `Tests/VeltoTests/ProbeTests.swift` - hostName("::1")=="::1", "[::1]"=="::1", "2001:db8::1" unchanged, "[2001:db8::1]:80"=="2001:db8::1", "host:9090"=="host".
+- [x] #87 **Ping getaddrinfo has no timeout** - `Probe.swift` `ProbeRunner.ping` / `Pinger.run`: race the resolve against a ~3s Once+asyncAfter timer (as `ProbeRunner.dns`), return .failure(.resolve) on timeout; ideally one shared resolve helper with dns and NetworkGate. Test: `Tests/VeltoTests/ProbeTests.swift` - injectable resolver that blocks 10s; ping returns "no answer" within about 4s.
+- [x] #109 **Ping tries only first address** - `Probe.swift` `Pinger.run`: walk the addrinfo list (ai_next); if first address gets no reply or sendto fails, retry first address of the other family; include pinged address in message. Test: `Tests/VeltoTests/ProbeTests.swift` - extract pure address-ordering helper; given [v6,v4] list it yields one candidate per family, v6 first.
+- [x] #107 **HTTP probe waits for full body** - `Probe.swift` `ProbeRunner.http` (via `Fetch.swift` `Fetcher.exchange`): use URLSession.bytes(for:) (or delegate didReceive response), decide on headers, cancel task, take ms at that point; keep skipTLSVerify delegate. Test: `Tests/VeltoTests/ProbeTests.swift` - local server sends 200 headers then holds body open; probe is ok with status 200, not "down".
+- [x] #34 **HTTP probe always follows redirects** - `Probe.swift` `Probe` model + `ProbeRunner.http`, `Fetch.swift` `Fetcher.exchange`: add optional per-probe followRedirects (default true, Codable-decoded with default) and a URLSessionTaskDelegate whose willPerformHTTPRedirection returns nil when off; document in docs/USAGE.md. Test: `Tests/VeltoTests/ProbeTests.swift` - local server returns 302; followRedirects=false with expectStatus 302 is ok; legacy JSON decodes to true.
+- [x] #89 **SSH banner preceded by other lines** - `Probe.swift` `Probe.sshVersion` and `ProbeRunner.ssh`: sshVersion picks first line with "SSH-" prefix; ssh loops receive, accumulating until an SSH- line is complete, 5s timeout or ~4 KB cap. Test: `Tests/VeltoTests/ProbeTests.swift` - sshVersion("Welcome\nSSH-2.0-OpenSSH_9\n") == "OpenSSH_9" style result; "hello\n" == nil.
+- [x] #37 **TLS expired shown as untrusted** - `Probe.swift` `ProbeRunner.tls`: read leaf notAfter before trust check and report "expired" (days<0) first; pass a CFError to SecTrustEvaluateWithError and put its localizedDescription in message. Test: `Tests/VeltoTests/ProbeTests.swift` - extract pure helper (expiry, trustFailed, now) -> Check; expired leaf plus failed trust yields label "expired" crit, not "untrusted".
+- [x] Every task above lands with its named test in the same commit (Swift Testing, `Tests/VeltoTests`); the test fails before the change
+- [x] Update `docs/USAGE.md` / README where behaviour changes
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
-- [ ] Each closed issue gets a comment naming the commit and the test
+- [x] `swift build` passes
+- [x] `swift test` passes
+- [ ] Each closed issue gets a comment naming the commit and the test — closed via Fixes trailers on push
 
 ### Phase 9: Backup, import and Pulse
 
@@ -406,6 +406,7 @@ During implementation, document user feedback, problems, and decisions here.
 
 - Phase 7: Standalone Alertmanager reads all alert groups and keeps muted alerts in the suppressed set. If an alert is active in any group, it stays active. Grafana continues to use its flat alerts endpoint.
 - Phase 7: Pinned-query infinities retain their display and threshold result in snapshots. The optional JSON numeric value is omitted because JSON numbers cannot encode infinity.
+- Phase 8 incorporates PRs #159, #164, #167, #174, #183, #187 and #189. The #174 event-stream fixture sends 200 headers and a partial body, then holds the connection open for 15 s. It passes without waiting for the full body. URLSession can still delay reporting the status when the server stalls before sending any body bytes.
 
 ## References
 

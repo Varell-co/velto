@@ -53,15 +53,15 @@ func listener() -> (fd: Int32, port: UInt16) {
     return (fd, UInt16(bigEndian: address.sin_port))
 }
 
-/// A listener that writes an SSH identification line to every connection, on a background thread.
-func bannerListener(_ banner: String) -> (fd: Int32, port: UInt16) {
+/// A listener that writes a canned response to each connection and closes it after `hold` seconds.
+func bannerListener(_ banner: String, hold: TimeInterval = 0.2) -> (fd: Int32, port: UInt16) {
     let server = listener()
     Thread.detachNewThread {
         while true {
             let client = accept(server.fd, nil, nil)
             guard client >= 0 else { return }
             _ = banner.withCString { write(client, $0, strlen($0)) }
-            usleep(200_000)
+            Thread.sleep(forTimeInterval: hold)
             close(client)
         }
     }
