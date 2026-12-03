@@ -153,7 +153,7 @@ import Testing
         #expect(Format.duration(20) == "1m" && Format.duration(23 * 60) == "23m", "minutes")
         #expect(Format.duration(2 * 3600 + 5 * 60) == "2h 5m" && Format.duration(3600) == "1h", "hours")
         #expect(Format.duration(3 * 86400 + 4 * 3600) == "3d 4h", "days")
-        #expect(Format.ago(now, now: now) == "just now" && Format.ago(now.addingTimeInterval(-12), now: now) == "12s ago", "ago")
+        #expect(Format.ago(now, now: now) == "just now" && Format.ago(now.addingTimeInterval(-12), now: now) == "10s ago", "ago")
         #expect(Format.ago(now.addingTimeInterval(-720), now: now) == "12m ago", "minutes ago")
     }
 

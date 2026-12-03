@@ -8,8 +8,9 @@ struct TerminalApp: Equatable {
     let pid: Int32
 }
 
-/// Polls `claude agents` while the sessions block is shown. Polling lives here, not in the view: the menu
-/// redraws every second.
+/// Polls `claude agents` while the sessions block is enabled and the menu is open. Each poll starts a login
+/// shell and the Claude CLI (about 0.1 s CPU, 145 MB), and nothing reads the list while the menu is closed.
+/// Polling lives here, not in the view, so redraws don't start it.
 @MainActor
 final class AgentSessionsModel: ObservableObject {
     static let shared = AgentSessionsModel()
@@ -21,13 +22,30 @@ final class AgentSessionsModel: ObservableObject {
     @Published private(set) var loaded = false
     private var timer: Timer?
     private var loading = false
+    private var enabled = false
+    private var visible = false
 
-    /// Starts or stops polling. Off clears the list, so a hidden block keeps nothing around.
+    /// The sessions block is in the menu layout. Off clears the list, so a hidden block keeps nothing around.
     func setEnabled(_ enabled: Bool) {
-        guard enabled != (timer != nil) else { return }
+        guard enabled != self.enabled else { return }
+        self.enabled = enabled
+        if !enabled { sessions = []; terminals = [:]; error = nil; loaded = false }
+        updatePolling()
+    }
+
+    /// The menu opened or closed. Opening refreshes at once; the last list shows until the new one arrives.
+    func setVisible(_ visible: Bool) {
+        guard visible != self.visible else { return }
+        self.visible = visible
+        updatePolling()
+    }
+
+    private func updatePolling() {
+        let poll = enabled && visible
+        guard poll != (timer != nil) else { return }
         timer?.invalidate()
         timer = nil
-        guard enabled else { sessions = []; terminals = [:]; error = nil; loaded = false; return }
+        guard poll else { return }
         timer = RunLoopTimer.schedule(interval: 15, repeats: true) { [weak self] in self?.refresh() }
         refresh()
     }

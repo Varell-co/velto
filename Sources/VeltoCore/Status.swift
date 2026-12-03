@@ -269,7 +269,8 @@ public enum Format {
     public static func ago(_ date: Date, now: Date = Date()) -> String {
         let s = Int(min(max(0, now.timeIntervalSince(date)), Double(Int.max / 2)))
         if s < 5 { return "just now" }
-        if s < 60 { return "\(s)s ago" }
+        // 5 s steps: `LiveTime` redraws every 5 s, and each redraw re-lays out the whole window.
+        if s < 60 { return "\(s / 5 * 5)s ago" }
         if s < 3600 { return "\(s / 60)m ago" }
         if s < 86400 { return "\(s / 3600)h ago" }
         return "\(s / 86400)d ago"

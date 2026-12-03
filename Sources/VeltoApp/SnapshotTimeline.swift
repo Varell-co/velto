@@ -28,10 +28,12 @@ struct SnapshotTimeline<Content: View>: View {
     }
 }
 
+/// Relative times ("12s ago", "resets in 3 m"). Every 5 s, not every second: a changed label re-lays out
+/// the whole window, which was most of Velto's CPU while it was open. `Format.ago` counts in 5 s steps to match.
 struct LiveTime<Content: View>: View {
     @ViewBuilder let content: (Date) -> Content
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in content(context.date) }
+        TimelineView(.periodic(from: .now, by: 5)) { context in content(context.date) }
     }
 }

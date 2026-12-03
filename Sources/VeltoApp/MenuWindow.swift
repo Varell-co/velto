@@ -18,6 +18,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     /// closes without the user moving elsewhere (Esc, the shortcut or the icon again).
     private var previousApp: NSRunningApplication?
     private let content: () -> AnyView
+    var onOpen: () -> Void = {}
     var onClose: () -> Void = {}
     /// Room around the glass for the SwiftUI-drawn shadow.
     private static let shadowInset = EdgeInsets(top: 14, leading: 28, bottom: 40, trailing: 28)
@@ -73,6 +74,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         animate(panel, to: 1, duration: 0.2)
         self.panel = panel
+        onOpen()
 
         monitors = [
             NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
