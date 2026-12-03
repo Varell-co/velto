@@ -78,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        SelfUpdate.recordLaunch()
         installMainMenu()
 
         // Moving Velto.app breaks a Claude Code status line that runs its old CLI path: follow the move.
@@ -148,6 +149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifier.start()
         // Staleness depends on the clock, not only on new data, so the title is re-evaluated regularly.
         clock = RunLoopTimer.schedule(interval: 15, repeats: true) { [weak self] in
+            // Skipped while the menu is open, so an update doesn't pull it away mid-click.
+            if self?.menuWindow.isOpen == false, SelfUpdate.relaunchIfReplaced() { return }
             if let self { updateStatusItem(monitor.snapshot) }
         }
         remote.start()
@@ -198,6 +201,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func toggleMenu() {
+        // A click on a replaced copy restarts it instead of opening a menu that may not work.
+        if !menuWindow.isOpen, SelfUpdate.relaunchIfReplaced() { return }
         guard let button = statusItem.button else { return }
         menuWindow.toggle(below: button)
         if menuWindow.isOpen { button.highlight(true) }
