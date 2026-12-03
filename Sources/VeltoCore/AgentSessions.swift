@@ -73,7 +73,8 @@ public struct AgentSession: Identifiable, Equatable, Sendable {
 /// Reads Claude Code's session list. These are Claude Code's own formats, so anything unexpected is skipped,
 /// never fatal.
 public enum AgentSessions {
-    /// A busy session whose state file hasn't changed for this long is shown as stuck, not working.
+    /// A busy session with neither its state file nor its transcripts changed for this long is shown as stuck,
+    /// not working. The state file alone stays still while a subagent runs.
     public static let staleAfter: TimeInterval = 600
     /// Finished background sessions stay listed for a day after they started; waiting or idle ones for a day
     /// after their last activity.
@@ -102,8 +103,8 @@ public enum AgentSessions {
         var state: String?
     }
 
-    /// The output of `claude agents --json --all`, most urgent first. `lastActivity` gives a background
-    /// session's transcript time: Claude Code keeps listing abandoned ones as "blocked" for months, even after
+    /// The output of `claude agents --json --all`, most urgent first. `lastActivity` gives a session's latest
+    /// transcript time, its subagents' included, so a busy session waiting on a subagent isn't stuck. For background sessions: Claude Code keeps listing abandoned ones as "blocked" for months, even after
     /// their transcript is gone, so one waiting or idle without activity for `doneWindow` is dropped.
     public static func parse(_ data: Data, files: [Int32: SessionFile] = [:], now: Date = Date(),
                              lastActivity: (_ id: String, _ cwd: String) -> Date? = { _, _ in nil }) throws -> [AgentSession] {
@@ -116,7 +117,8 @@ public enum AgentSessions {
             switch (entry.state ?? entry.status ?? "").lowercased() {
             case "blocked", "waiting", "needs_input", "waiting_for_input": state = .waiting
             case "busy", "running", "working":
-                let quiet = file?.updatedAt.map { now.timeIntervalSince($0) > staleAfter } ?? false
+                let latest = [file?.updatedAt, lastActivity(id, entry.cwd ?? "")].compactMap { $0 }.max()
+                let quiet = latest.map { now.timeIntervalSince($0) > staleAfter } ?? false
                 state = quiet ? .stuck : .working
             case "done", "completed", "finished":
                 if let started, now.timeIntervalSince(started) > doneWindow { return nil }
@@ -181,8 +183,13 @@ public enum AgentSessions {
         }
         var sessions: [AgentSession]
         let activity = { (id: String, cwd: String) -> Date? in
-            let path = transcriptURL(home: home, cwd: cwd, sessionID: id).path
-            return (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            let transcript = transcriptURL(home: home, cwd: cwd, sessionID: id)
+            let subagents = transcript.deletingPathExtension().appendingPathComponent("subagents")
+            let children = (try? FileManager.default.contentsOfDirectory(
+                at: subagents, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            return ([transcript] + children.filter { $0.pathExtension == "jsonl" })
+                .compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+                .max()
         }
         do { sessions = try parse(Data(output.utf8), files: files, now: now, lastActivity: activity) }
         catch { throw FetchError.unavailable("Unexpected output from claude agents") }

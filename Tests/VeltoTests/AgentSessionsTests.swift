@@ -51,6 +51,14 @@ import Testing
         #expect(try AgentSessions.parse(Data(json.utf8), now: now).first?.state == .working)
     }
 
+    @Test("A busy session with a quiet state file but a fresh transcript is working") func busyWithSubagent() throws {
+        let json = #"[{"pid":7,"cwd":"/w/x","sessionId":"s","name":"x","status":"busy"}]"#
+        let files: [Int32: AgentSessions.SessionFile] = [7: .init(updatedAt: now - 3600, nameIsDerived: false)]
+        let fresh = try AgentSessions.parse(Data(json.utf8), files: files, now: now) { _, _ in now - 5 }
+        let quiet = try AgentSessions.parse(Data(json.utf8), files: files, now: now) { _, _ in now - 3600 }
+        #expect(fresh.first?.state == .working && quiet.first?.state == .stuck)
+    }
+
     @Test("Session files give the latest update and whether the name is derived") func sessionFile() {
         let data = Data(#"{"pid":94436,"name":"velto-65","nameSource":"derived","status":"busy","updatedAt":1800000000000,"statusUpdatedAt":1799999000000}"#.utf8)
         let parsed = AgentSessions.sessionFile(data)
