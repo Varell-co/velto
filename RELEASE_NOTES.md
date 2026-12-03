@@ -1,3 +1,19 @@
+# Velto v0.7.1
+
+## New
+
+- The sidebar shows the updated Velto lockup. The sidebar, Settings and About link to Varell.
+- The Overview menu preview shows the four most urgent sources and how many more are available.
+- Add Source suggests LiteLLM keys from `aictx` without storing the keys. Sources groups keys that use the same proxy.
+- Refreshed the README images to show the current UI.
+
+## Fixed
+
+- Waiting or idle background agent sessions drop out of the menu after 24 hours without activity.
+- Relative times refresh every 5 seconds, and agent sessions are polled only while the menu is open.
+
+---
+
 # Velto v0.7.0
 
 ## New
