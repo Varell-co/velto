@@ -141,7 +141,8 @@ struct MenuView: View {
                 if let url = dashboardURL { Button("Open Dashboard") { actions.open(url) } }
             }
 
-            ForEach(monitor.config.menuBlocks, id: \.self) { block in
+            // The Overview preview shows only sources: it is a picture of the menu, not a second copy of it.
+            ForEach(isPreview ? [.sources] : monitor.config.menuBlocks, id: \.self) { block in
                 Divider().padding(.horizontal, 6).padding(.vertical, 6)
                 switch block {
                 case .sources: sourcesBlock(status: status, hasSources: hasSources, now: now)
@@ -151,8 +152,22 @@ struct MenuView: View {
         }
     }
 
+    /// The preview's cap: the most urgent sources, then "+N more", so the card keeps its size with many sources.
+    static let previewLimit = 4
+
     @ViewBuilder private func sourcesBlock(status: Status, hasSources: Bool, now: Date) -> some View {
-        if hasSources {
+        if isPreview, hasSources {
+            let sources = monitor.snapshot.sources.enumerated()
+                .sorted { ($0.element.firing(now: now).count, -$0.offset) > ($1.element.firing(now: now).count, -$1.offset) }
+                .map(\.element)
+            ForEach(sources.prefix(Self.previewLimit)) { source in sourceRow(source, now: now) }
+            if sources.count > Self.previewLimit {
+                Text("+\(sources.count - Self.previewLimit) more")
+                    .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 42).padding(.vertical, 4)
+            }
+        } else if hasSources {
             ForEach(Grouping.sourceSections(monitor.snapshot.sources, config: monitor.config.sources)) { section in
                 if let title = section.title {
                     Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)

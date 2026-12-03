@@ -112,7 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menuWindow = MenuWindow { [monitor, router] in
             AnyView(MenuPanel { MenuView(monitor: monitor, router: router, actions: actions) })
         }
+        menuWindow.onOpen = { AgentSessionsModel.shared.setVisible(true) }
         menuWindow.onClose = { [weak self] in
+            AgentSessionsModel.shared.setVisible(false)
             self?.statusItem.button?.highlight(false)
             self?.router.go(.root, animated: false)
         }
@@ -198,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func toggleMenu() {
         guard let button = statusItem.button else { return }
         menuWindow.toggle(below: button)
-        if menuWindow.isOpen { button.highlight(true); AgentSessionsModel.shared.refresh() }
+        if menuWindow.isOpen { button.highlight(true) }
     }
 
     /// Opens the menu on `route`, or moves an open one there.
@@ -208,6 +210,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !menuWindow.isOpen else { return }
         menuWindow.open(below: button)
         button.highlight(true)
+    }
+
+    /// The standard panel, with "A Varell product" linking to varell.co as its credits.
+    @objc private func showAbout() {
+        let credits = NSMutableAttributedString(string: "A Varell product", attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        credits.addAttribute(.link, value: VarellWordmark.url, range: (credits.string as NSString).range(of: "Varell"))
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: credits.length))
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 
     @objc private func openSettings() { showWindow(.settings, addSource: false) }
@@ -343,7 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// through main-menu key equivalents. Without this, pasting a URL into Settings does nothing.
     private func installMainMenu() {
         let app = NSMenu(title: "Velto")
-        app.addItem(withTitle: "About Velto", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "About Velto", action: #selector(showAbout), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         app.addItem(withTitle: "Check Now", action: #selector(checkNow), keyEquivalent: "r").target = self

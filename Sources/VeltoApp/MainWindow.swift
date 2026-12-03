@@ -110,18 +110,16 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 10) {
-                VeltoMark().frame(width: 30, height: 30)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("velto").font(.system(size: 19, weight: .bold)).tracking(-0.3)
-                    Text("by Varell").font(.system(size: 11)).foregroundStyle(Glass.muted.opacity(0.7))
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 54)
-            .padding(.bottom, 22)
+            // 92 pt: the wordmark's x-height matches the nav labels. Smaller than the kit's 140 pt
+            // minimum on purpose; at 140 it outweighed the sidebar.
+            VeltoLockup()
+                .frame(width: 92)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.top, 52)
+                .padding(.bottom, 24)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Velto by Varell")
+            .accessibilityLabel("Velto")
 
             ForEach(Pane.allCases, id: \.self) { pane in
                 if pane == .settings { Spacer().frame(height: 14) }
@@ -129,6 +127,7 @@ private struct Sidebar: View {
             }
             Spacer()
             footer
+            VarellEndorsement().padding(.top, 12).padding(.leading, 10)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 14)
@@ -943,6 +942,8 @@ private struct SourcesPage: View {
     @State private var suggestions: [Suggestion] = []
     /// The source waiting for "Remove" to be confirmed: removing deletes its Keychain secret too.
     @State private var removing: Source?
+    /// Groups opened on the Sources page (LiteLLM keys); closed by default.
+    @State private var expanded: Set<String> = []
 
     var body: some View {
         content
@@ -971,6 +972,20 @@ private struct SourcesPage: View {
         }
     }
 
+    /// Ungrouped suggestions as buttons, grouped ones (one per LiteLLM key, say) in a submenu each.
+    @ViewBuilder private var suggestionItems: some View {
+        ForEach(shownSuggestions.filter { $0.group == nil }) { suggestion in
+            Button(suggestion.label) { navigation.add(suggestion.source, in: monitor) }
+        }
+        ForEach(Array(Set(shownSuggestions.compactMap(\.group))).sorted(), id: \.self) { group in
+            Menu(group) {
+                ForEach(shownSuggestions.filter { $0.group == group }) { suggestion in
+                    Button(suggestion.label) { navigation.add(suggestion.source, in: monitor) }
+                }
+            }
+        }
+    }
+
     private var list: some View {
         let offline = monitor.snapshot.sources.filter(\.isOffline).count
         let subtitle = monitor.config.sources.isEmpty ? "Nothing connected yet"
@@ -979,11 +994,7 @@ private struct SourcesPage: View {
             HStack(spacing: 8) {
                 Menu {
                     if !shownSuggestions.isEmpty {
-                        Section("Suggested") {
-                            ForEach(shownSuggestions) { suggestion in
-                                Button(suggestion.label) { navigation.add(suggestion.source, in: monitor) }
-                            }
-                        }
+                        Section("Suggested") { suggestionItems }
                         Divider()
                     }
                     Menu("Status Page") {
@@ -1007,9 +1018,19 @@ private struct SourcesPage: View {
                                    : "Velto found these on your Mac. One click each.")
                     if !shownSuggestions.isEmpty {
                         HStack(spacing: 10) {
-                            ForEach(shownSuggestions) { suggestion in
+                            ForEach(shownSuggestions.filter { $0.group == nil }) { suggestion in
                                 Button(suggestion.label) { navigation.add(suggestion.source, in: monitor) }
                                     .buttonStyle(GlassButtonStyle(prominent: true))
+                            }
+                            ForEach(Array(Set(shownSuggestions.compactMap(\.group))).sorted(), id: \.self) { group in
+                                Menu(group) {
+                                    ForEach(shownSuggestions.filter { $0.group == group }) { suggestion in
+                                        Button(suggestion.label) { navigation.add(suggestion.source, in: monitor) }
+                                    }
+                                }
+                                .menuStyle(.button)
+                                .buttonStyle(GlassButtonStyle(prominent: true))
+                                .fixedSize()
                             }
                         }
                     }
@@ -1021,28 +1042,51 @@ private struct SourcesPage: View {
                 .padding(.top, 60)
             } else {
                 VStack(spacing: 0) {
-                    let count = monitor.config.sources.count
-                    ForEach(Array(monitor.config.sources.enumerated()), id: \.element.id) { index, source in
-                        if index > 0 { Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.leading, 50) }
-                        SourceRow(source: source, state: monitor.snapshot.sources.first { $0.id == source.id },
-                                  setEnabled: { monitor.setEnabled($0, source: source.id) }) {
-                            withAnimation(Glass.easeOut()) { navigation.sourcePath = [source.id] }
-                        }
-                        .contextMenu {
-                            Button("Edit") { navigation.sourcePath = [source.id] }
-                            Button(source.enabled ? "Turn Off" : "Turn On") { monitor.setEnabled(!source.enabled, source: source.id) }
-                            Button("Duplicate") { if let copy = monitor.duplicate(source: source.id) { navigation.sourcePath = [copy.id] } }
-                            Divider()
-                            Button("Move Up") { monitor.move(source: source.id, by: -1) }.disabled(index == 0)
-                            Button("Move Down") { monitor.move(source: source.id, by: 1) }.disabled(index == count - 1)
-                            Divider()
-                            Button("Remove…", role: .destructive) { removing = source }
+                    ForEach(Array(SourceListEntry.entries(monitor.config.sources).enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 { divider }
+                        switch entry {
+                        case .single(let source):
+                            row(source)
+                        case let .group(id, title, host, sources):
+                            let open = expanded.contains(id)
+                            SourceGroupRow(title: title, detail: "\(sources.count) keys · \(host)", open: open,
+                                           state: SourceState.worst(sources.map { source in
+                                               SourceState(source: source, snapshot: monitor.snapshot.sources.first { $0.id == source.id })
+                                           })) {
+                                withAnimation(Glass.easeOut()) { if open { expanded.remove(id) } else { expanded.insert(id) } }
+                            }
+                            if open {
+                                ForEach(sources) { source in
+                                    divider
+                                    row(source).padding(.leading, 28)
+                                }
+                            }
                         }
                     }
                 }
                 .glassCard(padding: nil)
                 .frame(maxWidth: 1040)
             }
+        }
+    }
+
+    private var divider: some View { Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.leading, 50) }
+
+    private func row(_ source: Source) -> some View {
+        let sources = monitor.config.sources
+        return SourceRow(source: source, state: monitor.snapshot.sources.first { $0.id == source.id },
+                         setEnabled: { monitor.setEnabled($0, source: source.id) }) {
+            withAnimation(Glass.easeOut()) { navigation.sourcePath = [source.id] }
+        }
+        .contextMenu {
+            Button("Edit") { navigation.sourcePath = [source.id] }
+            Button(source.enabled ? "Turn Off" : "Turn On") { monitor.setEnabled(!source.enabled, source: source.id) }
+            Button("Duplicate") { if let copy = monitor.duplicate(source: source.id) { navigation.sourcePath = [copy.id] } }
+            Divider()
+            Button("Move Up") { monitor.move(source: source.id, by: -1) }.disabled(sources.first?.id == source.id)
+            Button("Move Down") { monitor.move(source: source.id, by: 1) }.disabled(sources.last?.id == source.id)
+            Divider()
+            Button("Remove…", role: .destructive) { removing = source }
         }
     }
 
@@ -1165,8 +1209,48 @@ private struct SourceRow: View {
         .animation(Glass.easeOut(0.12), value: hovered)
     }
 
-    @ViewBuilder private var trailing: some View {
-        let current = SourceState(source: source, snapshot: state)
+    private var trailing: some View { SourceStateChip(current: SourceState(source: source, snapshot: state)) }
+}
+
+/// A folded set of sources (LiteLLM keys on one proxy): the worst member's state, opens in place.
+private struct SourceGroupRow: View {
+    let title: String
+    let detail: String
+    let open: Bool
+    let state: SourceState?
+    let toggle: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 14) {
+                GlowDot(color: state.map(Glass.color(for:)) ?? Glass.muted, size: 9).frame(width: 22)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 14, weight: .semibold))
+                    Text(detail).font(.system(size: 12)).foregroundStyle(Glass.muted)
+                }
+                Spacer(minLength: 12)
+                if let state { SourceStateChip(current: state) }
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.muted.opacity(0.6))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(.white.opacity(hovered ? 0.035 : 0))
+        .onHover { hovered = $0 }
+        .animation(Glass.easeOut(0.12), value: hovered)
+        .accessibilityLabel("\(title), \(detail)")
+        .accessibilityHint(open ? "Collapse" : "Expand")
+    }
+}
+
+private struct SourceStateChip: View {
+    let current: SourceState
+
+    var body: some View {
         switch current {
         case .off:
             Chip(text: "Off", color: Glass.muted)

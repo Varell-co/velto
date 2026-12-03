@@ -1132,7 +1132,8 @@ struct SettingsForm: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("velto \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("by Varell · Your infrastructure, at a glance.").font(.system(size: 12)).foregroundStyle(Glass.muted)
+                    Text("Your infrastructure, at a glance.").font(.system(size: 12)).foregroundStyle(Glass.muted)
+                    VarellEndorsement(size: 11).padding(.top, 4)
                 }
                 Spacer()
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Store.configURL]) }

@@ -60,6 +60,45 @@ enum Theme {
     }
 }
 
+/// The horizontal lockup from `Branding/velto-primary-dark.svg`: the mark and the outlined wordmark with
+/// its manual spacing, cropped to the artwork (x 25…363, y 21…102 of the 420 × 132 file). The wordmark
+/// takes the foreground color, so it is white on the dark sidebar.
+struct VeltoLockup: View {
+    static let crop = CGRect(x: 25, y: 21, width: 338, height: 81)
+    private static let glyphs: [(Path, CGFloat)] = ([
+        ("M403 0H731L1123 1056H817L645 534C620 451 595 367 571 284C547 367 522 451 495 534L321 1056H12Z", 126),
+        ("M586 -24C842 -24 1046 122 1085 332H816C789 250 710 197 595 197C440 197 350 298 345 454H1096V533C1096 855 887 1080 576 1080C273 1080 58 849 58 527C58 206 266 -24 586 -24ZM347 642C363 774 450 856 582 856C715 856 803 774 818 642Z", 183.247),
+        ("M399 1490H104V0H399Z", 241.33),
+        ("M711 1056H495V1344H200V1056H18V825H200V280C200 88 307 0 539 0H711V231H598C518 231 495 254 495 326V825H711Z", 265.61),
+        ("M594 -24C915 -24 1131 196 1131 527C1131 858 915 1080 594 1080C274 1080 58 858 58 527C58 196 274 -24 594 -24ZM594 215C451 215 355 331 355 527C355 724 452 841 594 841C737 841 834 724 834 527C834 331 738 215 594 215Z", 303.056),
+    ] as [(String, CGFloat)]).map { (SVGPath.parse($0.0), $0.1) }
+
+    var body: some View {
+        Canvas { context, size in
+            let s = size.width / Self.crop.width
+            context.scaleBy(x: s, y: s)
+            context.translateBy(x: -Self.crop.minX, y: -Self.crop.minY)
+            var mark = context
+            mark.translateBy(x: 20, y: 24)
+            mark.scaleBy(x: 1.3125, y: 1.3125)
+            for (a, b, color) in [(CGPoint(x: 11, y: 42), CGPoint(x: 41, y: 12), Theme.markIris),
+                                  (CGPoint(x: 31, y: 52), CGPoint(x: 51, y: 32), Theme.violet)] {
+                mark.stroke(Path { $0.move(to: a); $0.addLine(to: b) }, with: .color(color),
+                            style: StrokeStyle(lineWidth: 14, lineCap: .round))
+            }
+            for (glyph, x) in Self.glyphs {
+                var letter = context
+                letter.translateBy(x: x, y: 99)
+                letter.scaleBy(x: 0.0522461, y: -0.0522461)
+                letter.fill(glyph, with: .foreground)
+            }
+        }
+        .aspectRatio(Self.crop.width / Self.crop.height, contentMode: .fit)
+        .accessibilityElement()
+        .accessibilityLabel("velto")
+    }
+}
+
 /// The full-color mark: Iris over Violet.
 struct VeltoMark: View {
     var body: some View {
