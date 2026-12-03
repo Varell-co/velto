@@ -32,6 +32,20 @@ import Testing
         #expect(throws: (any Error).self) { try AgentSessions.parse(Data("{}".utf8)) }
     }
 
+    @Test("Abandoned background sessions drop out after a day without activity") func abandoned() throws {
+        let json = """
+        [
+          {"id":"g","cwd":"/w/portfolio","kind":"background","startedAt":\(ms(now - 80 * 86_400)),"sessionId":"s-ghost","state":"blocked"},
+          {"id":"r","cwd":"/w/site","kind":"background","startedAt":\(ms(now - 80 * 86_400)),"sessionId":"s-recent","state":"blocked"},
+          {"id":"n","cwd":"/w/api","kind":"background","startedAt":\(ms(now - 3600)),"sessionId":"s-new","state":"blocked"},
+          {"pid":5,"cwd":"/w/x","kind":"interactive","startedAt":\(ms(now - 80 * 86_400)),"sessionId":"s-live","status":"waiting"}
+        ]
+        """
+        let sessions = try AgentSessions.parse(Data(json.utf8), now: now) { id, _ in id == "s-recent" ? now - 600 : nil }
+        #expect(sessions.map(\.id).sorted() == ["s-live", "s-new", "s-recent"],
+                "no transcript and old start: gone; recent transcript or start: kept; interactive: kept")
+    }
+
     @Test("A busy session without a session file is working, not stuck") func busyWithoutFile() throws {
         let json = #"[{"pid":7,"cwd":"/w/x","sessionId":"s","name":"x","status":"busy"}]"#
         #expect(try AgentSessions.parse(Data(json.utf8), now: now).first?.state == .working)

@@ -75,7 +75,8 @@ public struct AgentSession: Identifiable, Equatable, Sendable {
 public enum AgentSessions {
     /// A busy session whose state file hasn't changed for this long is shown as stuck, not working.
     public static let staleAfter: TimeInterval = 600
-    /// Finished background sessions stay listed for a day after they started.
+    /// Finished background sessions stay listed for a day after they started; waiting or idle ones for a day
+    /// after their last activity.
     public static let doneWindow: TimeInterval = 86_400
 
     /// What `~/.claude/sessions/<pid>.json` adds: when it last changed, and whether the name is derived.
@@ -101,8 +102,11 @@ public enum AgentSessions {
         var state: String?
     }
 
-    /// The output of `claude agents --json --all`, most urgent first.
-    public static func parse(_ data: Data, files: [Int32: SessionFile] = [:], now: Date = Date()) throws -> [AgentSession] {
+    /// The output of `claude agents --json --all`, most urgent first. `lastActivity` gives a background
+    /// session's transcript time: Claude Code keeps listing abandoned ones as "blocked" for months, even after
+    /// their transcript is gone, so one waiting or idle without activity for `doneWindow` is dropped.
+    public static func parse(_ data: Data, files: [Int32: SessionFile] = [:], now: Date = Date(),
+                             lastActivity: (_ id: String, _ cwd: String) -> Date? = { _, _ in nil }) throws -> [AgentSession] {
         let entries = try JSONDecoder().decode(LossyArray<Entry>.self, from: data).elements
         let sessions = entries.compactMap { entry -> AgentSession? in
             guard let id = entry.sessionId ?? entry.id else { return nil }
@@ -120,6 +124,8 @@ public enum AgentSessions {
             default: state = .idle
             }
             let cwd = entry.cwd ?? ""
+            if entry.pid == nil, state == .waiting || state == .idle,
+               let last = lastActivity(id, cwd) ?? started, now.timeIntervalSince(last) > doneWindow { return nil }
             let name = entry.name?.nonEmpty ?? ((cwd as NSString).lastPathComponent)
             return AgentSession(id: id, name: name.isEmpty ? "Session" : name, cwd: cwd, pid: entry.pid, state: state,
                                 nameIsDerived: file?.nameIsDerived ?? false)
@@ -174,7 +180,11 @@ public enum AgentSessions {
             if let data = try? Data(contentsOf: url), let (pid, file) = sessionFile(data) { files[pid] = file }
         }
         var sessions: [AgentSession]
-        do { sessions = try parse(Data(output.utf8), files: files, now: now) }
+        let activity = { (id: String, cwd: String) -> Date? in
+            let path = transcriptURL(home: home, cwd: cwd, sessionID: id).path
+            return (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        }
+        do { sessions = try parse(Data(output.utf8), files: files, now: now, lastActivity: activity) }
         catch { throw FetchError.unavailable("Unexpected output from claude agents") }
         for index in sessions.indices where sessions[index].nameIsDerived {
             let url = transcriptURL(home: home, cwd: sessions[index].cwd, sessionID: sessions[index].id)
