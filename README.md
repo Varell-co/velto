@@ -23,7 +23,7 @@
 
 ### Know what needs attention
 
-![Velto Overview showing two critical alerts, one warning, two healthy sources and the menu bar preview](Branding/README/screen-overview.png)
+![Velto Overview showing two critical alerts, one warning, two healthy sources and a compact menu bar preview](Branding/README/screen-overview.png)
 
 See how many alerts are firing across your sources, from Prometheus, Grafana, Loki, Uptime Kuma, Gatus, Healthchecks.io and PagerDuty to the status pages of GitHub, Cloudflare and other services you depend on. Velto can notify you when an alert starts firing or its severity rises, and marks cached results when a source is unreachable. It honors Alertmanager route mute intervals.
 
@@ -37,7 +37,7 @@ Grafana Alerting sources can select an organization and an Alertmanager data sou
 
 **Route alerts to your workflows.** Match firing and resolved alerts, preview the payload, and send CloudEvents to an HTTPS webhook. Start in Dry Run and choose manual approval or automatic delivery when ready. [Routing setup](docs/USAGE.md#route-alerts-to-webhooks)
 
-![Velto’s Settings window showing the check interval, menu bar options and notification preferences](Branding/README/screen-settings.png)
+![Velto’s Settings window showing the check interval, Sources and Agent sessions menu blocks, and notification preferences](Branding/README/screen-settings.png)
 
 **Keep status in your workflow.** Run `velto alerts` in your terminal or add a status line to Starship, xbar or SwiftBar. They read Velto’s local cache without polling your servers. Use `velto` to manage sources, snoozes, silences, and settings. Add a GitHub Actions or GitLab source to hear when your default branch breaks.
 
