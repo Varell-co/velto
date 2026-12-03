@@ -1,6 +1,6 @@
 cask "velto" do
-  version "0.7.1"
-  sha256 "c1f021e2b53bb2f28c845941c215bacaf8aea6b0426339c9ac2e8f267d00dd39"
+  version "0.7.2"
+  sha256 "05f071cf8e9e89bc06808f5ab78f6a29048f59a2859100db8104ad5220dab385"
 
   url "https://github.com/Varell-co/Velto/releases/download/v#{version}/Velto-#{version}-universal.zip"
   name "Velto"

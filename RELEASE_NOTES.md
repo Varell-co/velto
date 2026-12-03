@@ -1,3 +1,12 @@
+# Velto v0.7.2
+
+## Fixed
+
+- Restart Velto after brew upgrade replaces the running app
+- Agent sessions waiting on a subagent show as working, not stuck
+
+---
+
 # Velto v0.7.1
 
 ## New
