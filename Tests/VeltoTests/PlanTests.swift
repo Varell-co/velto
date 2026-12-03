@@ -325,4 +325,33 @@ extension PlanTests {
         #expect(source.auth == .bearer && source.planLimit.warn == 70, "bearer key, limit kept")
         #expect(SourceKind.litellm.checksOnly && !SourceKind.litellm.isPlan && SourceKind.litellm.usesPlanLimit)
     }
+
+    @Test("aictx suggestion fields and token command") func aictx() {
+        let shown = "name: mercy\nprovider:\n    endpoint: https://litellm.example.com\n    apiKey: sk-lqM***\n    model: m\n"
+        #expect(LiteLLM.aictxField("endpoint", in: shown) == "https://litellm.example.com")
+        #expect(LiteLLM.aictxField("apiKey", in: shown) == "sk-lqM***")
+        #expect(LiteLLM.aictxField("endpoint", in: "name: Pro\ntargets:\n") == nil, "a context without a provider")
+        #expect(LiteLLM.aictxCommand(home: "/Users/a", isExecutable: { $0 == "/Users/a/.local/bin/aictx" }) == "'/Users/a/.local/bin/aictx'",
+                "found outside the login shell's PATH")
+        #expect(LiteLLM.aictxCommand(home: "/Users/a", isExecutable: { _ in false }) == "aictx")
+        #expect(LiteLLM.aictxTokenCommand(context: "m", aictx: "'/x/aictx'").hasPrefix("'/x/aictx' show 'm' --reveal"))
+        let contexts = LiteLLM.aictxContexts("  Pro\n  linux\n* mercy\n\n  miscel\n")
+        #expect(contexts.map(\.name) == ["mercy", "Pro", "linux", "miscel"] && contexts[0].active && !contexts[1].active, "active first")
+
+        let proxy = "https://litellm.example.com"
+        let mercy = Source(kind: .litellm, url: proxy, auth: .command, tokenCommand: LiteLLM.aictxTokenCommand(context: "mercy"))
+        let linux = Source(kind: .litellm, url: proxy, auth: .command, tokenCommand: LiteLLM.aictxTokenCommand(context: "linux"))
+        let kept = Suggestions.filter([Suggestion(source: mercy), Suggestion(source: linux)],
+                                      existing: [Source(kind: .litellm, url: proxy, auth: .command, tokenCommand: mercy.tokenCommand)])
+        #expect(kept.map(\.source.tokenCommand) == [linux.tokenCommand], "one key added leaves the other keys on the same proxy")
+        let mac = Source(kind: .thisMac)
+        let other = Source(kind: .litellm, url: "https://other.example.com")
+        let entries = SourceListEntry.entries([mac, mercy, other, linux])
+        #expect(entries.count == 3 && entries[0] == .single(mac) && entries[2] == .single(other), "a lone key stays a row")
+        #expect(entries[1] == .group(id: "litellm:https://litellm.example.com", title: "LiteLLM keys", host: "litellm.example.com", sources: [mercy, linux]),
+                "keys on one proxy fold where the first one is")
+        #expect(SourceState.worst([.off, .clear(snoozed: 0), .offline("x")]) == .offline("x"))
+        #expect(SourceState.worst([.off, .clear(snoozed: 0)]) == .clear(snoozed: 0), "an off key doesn't grey the group")
+        #expect(LiteLLM.aictxTokenCommand(context: "it's") == #"aictx show 'it'\''s' --reveal | sed -n 's/^ *apiKey: *//p' | tr -d "'\"""#)
+    }
 }

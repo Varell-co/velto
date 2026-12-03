@@ -118,6 +118,8 @@ The numbers update with every Claude Code response. claude.ai usage shows up aft
 
 Choose **LiteLLM key budget** as the source type under Local, enter the proxy's base URL (for example `https://litellm.example.com`) and the virtual key as a bearer token or token command. Velto reads `/key/info`, which answers for the key it is called with, and shows one bar: the key's `spend` as a share of its `max_budget` (`12 % · $4.56 / $37.00`), resetting at `budget_reset_at`. The **Limits** setting works as for the plans. A key without a `max_budget` shows "no budget" and never counts. From the terminal: `velto source add litellm --url https://litellm.example.com --auth bearer --secret-stdin --warn 70 --crit 90 < key.txt`.
 
+With aictx installed, **Add Source → Suggested → LiteLLM from aictx** lists every aictx context that has an endpoint, the active one first. Each becomes its own source, **LiteLLM (context)**, with that endpoint as the URL and `aictx show 'context' --reveal` as the token command, so Velto never stores the key. Add one per project key; a context already added drops out of the list. Each source stays pinned to its context, so switching aictx later does not change which key's budget it shows.
+
 ## Docker
 
 Choose **Docker** under **Add Source → Suggested** (it appears when Velto finds the `docker` CLI), or as the source type. Velto runs `docker ps` in your login shell, so Docker Desktop, OrbStack, Colima, Podman's Docker shim and remote hosts through `docker context` all work. Leave **Context** empty for the current one.

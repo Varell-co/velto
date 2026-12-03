@@ -41,6 +41,8 @@ public protocol Integration: Sendable {
     func keyHelp(for source: Source) -> KeyHelp?
     /// A ready-to-use source detected on this Mac, offered under "Suggested". Only reads; never runs during polling.
     func suggestion() async -> Suggestion?
+    /// Several ready-to-use sources of this kind, such as one per key. Default: `suggestion()`.
+    func suggestions() async -> [Suggestion]
 }
 
 public struct KeyHelp: Sendable, Equatable {
@@ -50,12 +52,14 @@ public struct KeyHelp: Sendable, Equatable {
 }
 
 /// A source Velto can add with one click, with an optional detail for the menu ("signed in as mfox").
+/// Suggestions sharing a `group` go in one submenu, so eight keys don't flood the menu.
 public struct Suggestion: Sendable, Identifiable {
     public var source: Source
     public var detail: String?
+    public var group: String?
     public var id: UUID { source.id }
     public var label: String { [source.displayName, detail].compactMap { $0 }.joined(separator: " · ") }
-    public init(source: Source, detail: String? = nil) { self.source = source; self.detail = detail }
+    public init(source: Source, detail: String? = nil, group: String? = nil) { self.source = source; self.detail = detail; self.group = group }
 }
 
 public enum IntegrationGroup: String, CaseIterable, Sendable {
@@ -94,6 +98,7 @@ extension Integration {
     public func normalize(_ url: String) -> String { URLText.trimmed(url) }
     public func keyHelp(for source: Source) -> KeyHelp? { nil }
     public func suggestion() async -> Suggestion? { nil }
+    public func suggestions() async -> [Suggestion] { await suggestion().map { [$0] } ?? [] }
 
     func fetchEndpoint(for source: Source, credentials: Credentials) async throws -> Data {
         guard let url = endpoint(for: source) else { throw FetchError.invalidURL }
@@ -232,21 +237,22 @@ extension Source {
     }
 }
 
-/// Runs every kind's `suggestion()` at once, each capped at 3 s, and drops kinds already configured.
+/// Runs every kind's `suggestions()` at once, each capped at 3 s, and drops kinds already configured.
 public enum Suggestions {
     public static func detect(existing: [Source], timeout: TimeInterval = 3) async -> [Suggestion] {
-        let found = await withTaskGroup(of: (Int, Suggestion?).self) { group in
+        let found = await withTaskGroup(of: (Int, [Suggestion]).self) { group in
             for (index, kind) in SourceKind.allCases.enumerated() {
-                group.addTask { (index, await withTimeout(timeout) { await kind.integration.suggestion() } ?? nil) }
+                group.addTask { (index, await withTimeout(timeout) { await kind.integration.suggestions() } ?? []) }
             }
-            var results: [(Int, Suggestion?)] = []
+            var results: [(Int, [Suggestion])] = []
             for await result in group { results.append(result) }
-            return results.sorted { $0.0 < $1.0 }.compactMap(\.1)
+            return results.sorted { $0.0 < $1.0 }.flatMap(\.1)
         }
         return filter(found, existing: existing)
     }
 
     /// A suggestion is dropped when a source of its kind exists (and, for URL kinds, with the same URL).
+    /// LiteLLM keys share one proxy URL, so there the token command, which names the key, must match too.
     public static func filter(_ suggestions: [Suggestion], existing: [Source]) -> [Suggestion] {
         suggestions.filter { suggestion in
             let new = suggestion.source
@@ -254,7 +260,8 @@ public enum Suggestions {
                 guard old.kind == new.kind else { return false }
                 guard new.kind.needsURL else { return true }
                 let integration = new.kind.integration
-                return integration.normalize(old.url).lowercased() == integration.normalize(new.url).lowercased()
+                guard integration.normalize(old.url).lowercased() == integration.normalize(new.url).lowercased() else { return false }
+                return new.kind != .litellm || old.tokenCommand == new.tokenCommand
             }
         }
     }

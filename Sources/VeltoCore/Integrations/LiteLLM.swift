@@ -24,6 +24,63 @@ public struct LiteLLM: Integration {
         return parts.string ?? text
     }
 
+    /// aictx (an AI-tool context switcher) keeps a LiteLLM endpoint and key per context, usually one per
+    /// project. Offers every context with an endpoint, the active one first, each pinned by name: following
+    /// "current" would silently swap keys, and budgets, on a switch. Reads only the masked `aictx show`;
+    /// the stored token command is the one that reveals the key.
+    public func suggestions() async -> [Suggestion] {
+        let aictx = Self.aictxCommand()
+        guard let list = try? await Shell.run([aictx + " list"], loginShell: true, timeout: 3) else { return [] }
+        let contexts = Self.aictxContexts(list)
+        let found = await withTaskGroup(of: (Int, Suggestion?).self) { group in
+            for (index, context) in contexts.enumerated() {
+                group.addTask {
+                    guard let shown = try? await Shell.run([aictx + " show " + ClaudeStatusLine.shellQuote(context.name)], loginShell: true, timeout: 3),
+                          let endpoint = Self.aictxField("endpoint", in: shown) else { return (index, nil) }
+                    let source = Source(name: "LiteLLM (\(context.name))", kind: .litellm, url: normalize(endpoint), auth: .command,
+                                        tokenCommand: Self.aictxTokenCommand(context: context.name, aictx: aictx))
+                    return (index, Suggestion(source: source, detail: context.active ? "active" : nil, group: "LiteLLM from aictx"))
+                }
+            }
+            var results: [(Int, Suggestion?)] = []
+            for await result in group { results.append(result) }
+            return results
+        }
+        return found.sorted { $0.0 < $1.0 }.compactMap(\.1)
+    }
+
+    /// Context names from `aictx list`, the active one (marked `*`) first, otherwise in list order.
+    static func aictxContexts(_ list: String) -> [(name: String, active: Bool)] {
+        let contexts = list.split(separator: "\n").compactMap { line -> (name: String, active: Bool)? in
+            let text = line.trimmingCharacters(in: .whitespaces)
+            let active = text.hasPrefix("* ")
+            let name = (active ? String(text.dropFirst(2)) : text).trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : (name, active)
+        }
+        return contexts.filter(\.active) + contexts.filter { !$0.active }
+    }
+
+    /// aictx by full path when it sits in a usual install folder: a login shell reads `.zprofile` but not
+    /// `.zshrc`, where `~/.local/bin` is often added to PATH, so a bare `aictx` is "not found" from the app.
+    static func aictxCommand(home: String = NSHomeDirectory(), isExecutable: (String) -> Bool = FileManager.default.isExecutableFile) -> String {
+        let folders = [home + "/.local/bin", home + "/go/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        return folders.map { $0 + "/aictx" }.first(where: isExecutable).map(ClaudeStatusLine.shellQuote) ?? "aictx"
+    }
+
+    /// Prints only the key: `--reveal` shows it in full, sed keeps the `apiKey:` value, tr drops YAML quotes.
+    public static func aictxTokenCommand(context: String, aictx: String = "aictx") -> String {
+        "\(aictx) show \(ClaudeStatusLine.shellQuote(context)) --reveal | sed -n 's/^ *apiKey: *//p' | tr -d \"'\\\"\""
+    }
+
+    /// A `key: value` line from aictx's YAML-style `show` output.
+    static func aictxField(_ key: String, in text: String) -> String? {
+        text.split(separator: "\n").lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasPrefix(key + ":") }
+            .map { String($0.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces) }
+            .flatMap(\.nonEmpty)
+    }
+
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
         let data = try await fetchEndpoint(for: source, credentials: credentials)
         return SourceResult(checks: [try Self.parse(data, settings: source.planLimit)])
