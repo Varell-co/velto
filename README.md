@@ -64,6 +64,8 @@ Velto polls the endpoints you configure, caches alert data on your Mac, and stor
 
 To uninstall, run `velto claude disconnect` first if you connected the status line, then `brew uninstall --cask velto`. `brew uninstall --zap --cask velto` also disconnects, deletes the stored tokens and passwords, and removes Velto's settings and data.
 
+Velto is free and always will be. If it's useful to you, you can leave an optional tip on [Ko-fi](https://ko-fi.com/varell). It's tips only, nothing is for sale and you don't have to pay anything.
+
 Moving from Pulse? Velto imports your sources, including Mimir Alertmanager and command sources. Review the import notes in Settings before enabling sources that run a command. [Import details](docs/USAGE.md)
 
 <p align="center">
