@@ -6,8 +6,14 @@ public struct Credentials: Sendable {
     public var password: String?
     /// Overrides `Source.username` when it is empty, e.g. from `LOKI_USERNAME`.
     public var username: String?
-    public init(token: String? = nil, password: String? = nil, username: String? = nil) {
+    /// A signed-in browser session, for `AuthMethod.browser`.
+    public var session: BrowserSession?
+    /// Called with the session after an answer updated its cookies, so the app can store them.
+    public var sessionUpdated: (@Sendable (BrowserSession) -> Void)?
+    public init(token: String? = nil, password: String? = nil, username: String? = nil,
+                session: BrowserSession? = nil, sessionUpdated: (@Sendable (BrowserSession) -> Void)? = nil) {
         self.token = token; self.password = password; self.username = username
+        self.session = session; self.sessionUpdated = sessionUpdated
     }
 }
 
@@ -84,6 +90,8 @@ extension Source {
             let user = username.isEmpty ? (credentials.username ?? "") : username
             let pair = Data("\(user):\(credentials.password ?? "")".utf8).base64EncodedString()
             request.setValue("Basic \(pair)", forHTTPHeaderField: "Authorization")
+        case .browser:
+            credentials.session?.authorize(&request)
         }
         let org = orgID.trimmingCharacters(in: .whitespaces)
         if !org.isEmpty {
@@ -237,20 +245,59 @@ public enum Fetcher {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 20
-        let delegate = skipTLSVerify || !followRedirects
-            ? SessionDelegate(skipTLSVerify: skipTLSVerify, followRedirects: followRedirects) : nil
+        let delegate = SessionDelegate(skipTLSVerify: skipTLSVerify, followRedirects: followRedirects)
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
+    /// The request a redirect leads to. To another scheme, host or port it goes without credentials: a
+    /// token, API key, password or session cookie is meant for the server it was set for, never for the
+    /// one a redirect names, and never over plain http after https.
+    static func redirected(_ request: URLRequest, from original: URL?) -> URLRequest {
+        guard let original, let target = request.url, !sameOrigin(original, target) else { return request }
+        var stripped = request
+        for name in (request.allHTTPHeaderFields ?? [:]).keys where isCredential(header: name) {
+            stripped.setValue(nil, forHTTPHeaderField: name)
+        }
+        stripped.httpShouldHandleCookies = false
+        return stripped
+    }
+
+    /// Same scheme, host and port, with the scheme's default port filled in.
+    public static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+        func origin(_ url: URL) -> (String, String, Int?)? {
+            guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return nil }
+            return (scheme, host, url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil))
+        }
+        guard let x = origin(a), let y = origin(b) else { return false }
+        return x.0 == y.0 && x.1 == y.1 && x.2 == y.2
+    }
+
+    /// Headers that carry a secret: `Authorization`, cookies, and the API key headers integrations set
+    /// (`PRIVATE-TOKEN`, `X-Api-Key`, `X-UserToken`). Matched by name, so a new integration's header
+    /// with "token", "key", "auth", "session" or "secret" in its name is covered too.
+    static func isCredential(header name: String) -> Bool {
+        let name = name.lowercased()
+        if ["authorization", "proxy-authorization", "cookie"].contains(name) { return true }
+        return ["token", "key", "auth", "session", "secret", "password", "cookie"].contains { name.contains($0) }
+    }
+
     private static func exchange(_ request: URLRequest, for source: Source, respectRateLimit: Bool) async throws -> (Data, Int) {
-        let session = session(skipTLSVerify: source.skipTLSVerify)
+        let (data, http) = try await response(request, for: source, respectRateLimit: respectRateLimit, followRedirects: true)
+        return (data, http.statusCode)
+    }
+
+    /// Body and full response of one answer. Without `followRedirects` a 3xx comes back as is: a request
+    /// carrying session cookies must not repeat them to the host a redirect names.
+    static func response(_ request: URLRequest, for source: Source, respectRateLimit: Bool,
+                         followRedirects: Bool) async throws -> (Data, HTTPURLResponse) {
+        let session = session(skipTLSVerify: source.skipTLSVerify, followRedirects: followRedirects)
         defer { session.finishTasksAndInvalidate() }
         do {
             let (bytes, answer) = try await session.bytes(for: request)
             guard let http = answer as? HTTPURLResponse else { bytes.task.cancel(); throw FetchError.unexpectedResponse }
             if respectRateLimit, let error = rateLimit(http, now: Date()) { bytes.task.cancel(); throw error }
             if answer.expectedContentLength > Int64(responseLimit) { bytes.task.cancel(); throw tooLarge }
-            return (try await collect(bytes, limit: responseLimit), http.statusCode)
+            return (try await collect(bytes, limit: responseLimit), http)
         }
         catch let error as URLError { throw FetchError.transport(message(for: error)) }
     }
@@ -325,6 +372,7 @@ private final class SessionDelegate: NSObject, URLSessionTaskDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
-        followRedirects ? request : nil
+        guard followRedirects else { return nil }
+        return Fetcher.redirected(request, from: task.originalRequest?.url)
     }
 }

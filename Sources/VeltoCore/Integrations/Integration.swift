@@ -126,6 +126,7 @@ extension SourceKind {
         case .claudePlan: ClaudePlan()
         case .command: Command()
         case .litellm: LiteLLM()
+        case .servicenow: ServiceNow()
         }
     }
 
@@ -203,7 +204,7 @@ public enum EnvironmentCredentials {
         switch source.auth {
         case .basic: return integration.credentialEnvironment
         case .bearer, .apiKey: return integration.bearerEnvironment.map { ($0, nil) }
-        case .none, .command: return nil
+        case .none, .command, .browser: return nil
         }
     }
 

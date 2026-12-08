@@ -212,6 +212,8 @@ struct GlowDot: View {
 struct GlassSection<Content: View>: View {
     let title: String?
     var footer: String? = nil
+    /// Set for a footer that may be long: it is cut to two lines and shows this text on hover.
+    var footerHelp: String? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -231,8 +233,10 @@ struct GlassSection<Content: View>: View {
                 Text(footer)
                     .font(.system(size: 11.5))
                     .foregroundStyle(Glass.muted.opacity(0.75))
+                    .lineLimit(footerHelp == nil ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
+                    .help(footerHelp ?? "")
             }
         }
     }

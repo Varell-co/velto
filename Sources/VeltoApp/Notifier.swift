@@ -174,7 +174,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         for source in down {
             let content = UNMutableNotificationContent()
             content.title = "\(source.name) is unreachable"
-            content.body = (source.error ?? "The last checks failed") + ". Showing cached alerts."
+            content.body = Shell.redacted(source.error ?? "The last checks failed") + ". Showing cached alerts."
             content.threadIdentifier = source.id.uuidString
             content.userInfo = ["source": source.id.uuidString]
             if config().sound.plays(for: .unreachable) { content.sound = .default }

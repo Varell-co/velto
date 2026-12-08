@@ -59,7 +59,7 @@ public struct Docker: Integration {
             || output.stderr.contains("failed to connect to the docker API") {
             throw FetchError.unavailable("Docker isn't running")
         }
-        let detail = output.stderr.split(whereSeparator: \.isNewline).last.map { ": " + $0.prefix(120) } ?? ""
+        let detail = output.stderr.split(whereSeparator: \.isNewline).last.map { ": " + Shell.redacted(String($0.prefix(120))) } ?? ""
         throw FetchError.unavailable("docker failed (exit \(output.status))\(detail)")
     }
 

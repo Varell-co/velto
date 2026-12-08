@@ -194,10 +194,12 @@ struct MenuView: View {
                     // In an 18 pt column, like the action rows' symbols, so every title starts on one edge.
                     StatusDot(color: color(for: source, now: now), size: 9).frame(width: 18)
                 }
-                Text(source.name).font(.system(size: 13.5)).lineLimit(1)
+                // The name keeps its width; a long status gives way and truncates on one line.
+                Text(source.name).font(.system(size: 13.5)).lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 8)
                 if let trailing = trailing(for: source, now: now) {
                     Text(trailing).font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit()
+                        .lineLimit(1).truncationMode(.tail).help(trailing)
                 }
                 Chevron()
             }

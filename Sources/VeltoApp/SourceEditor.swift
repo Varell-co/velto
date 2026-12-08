@@ -37,7 +37,7 @@ struct SourceEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            GlassSection(title: "Connection", footer: urlHelp) {
+            GlassSection(title: "Connection", footer: urlHelp, footerHelp: urlHelpFull) {
                 GlassRow(label: "Name") {
                     TextField("", text: $source.name, prompt: Text("production")).glassField().frame(width: 360).focused($nameFocused)
                 }
@@ -175,7 +175,7 @@ struct SourceEditor: View {
                         EmptyView()
                     case .bearer:
                         GlassRow(label: "Token", detail: "Stored in your Keychain") {
-                            SecureField("", text: $secret).glassField().frame(width: 360)
+                            SecureField("", text: $secret).lineLimit(1).glassField().frame(width: 360).fixedSize(horizontal: false, vertical: true)
                         }
                         keyHelpRow
                     case .command:
@@ -186,16 +186,27 @@ struct SourceEditor: View {
                         }
                     case .apiKey:
                         GlassRow(label: "API key", detail: "Stored in your Keychain") {
-                            SecureField("", text: $secret).glassField().frame(width: 360)
+                            SecureField("", text: $secret).lineLimit(1).glassField().frame(width: 360).fixedSize(horizontal: false, vertical: true)
                         }
                         keyHelpRow
+                    case .browser:
+                        GlassRow(label: "Session", detail: sessionDetail) {
+                            Button(BrowserSession(encoded: secret) == nil ? "Sign In" : "Sign In Again") { signIn() }
+                                .buttonStyle(GlassButtonStyle())
+                                .disabled(source.baseURL.flatMap(URL.init(string:))?.scheme?.lowercased() != "https")
+                        }
                     case .basic:
                         GlassRow(label: "Username") {
                             TextField("", text: $source.username).glassField().frame(width: 360)
                         }
                         GlassRow(label: "Password", detail: "Stored in your Keychain") {
-                            SecureField("", text: $secret).glassField().frame(width: 360)
+                            SecureField("", text: $secret).lineLimit(1).glassField().frame(width: 360).fixedSize(horizontal: false, vertical: true)
                         }
+                    }
+                    if let problem = source.plainHTTPProblem {
+                        Label(problem.prefix(1).uppercased() + problem.dropFirst(), systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12)).foregroundStyle(Glass.warning)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if let keychainError = keychainError ?? monitor.writeFailures["Keychain"] {
                         Label(keychainError, systemImage: "exclamationmark.triangle.fill")
@@ -373,6 +384,12 @@ struct SourceEditor: View {
                     config.sources[index] = config.sources[index].applying(edit: old, new)
                 }
             }
+            // A session is no password and a password no session: switching between them starts empty.
+            if old.auth != new.auth, old.auth == .browser || new.auth == .browser {
+                enteredSecret = ""
+                secret = ""
+                monitor.queueEditorSecret("", for: new.id)
+            }
         }
         // Another writer (the menu, the CLI) changed this source: show its version.
         .onChange(of: monitor.config.sources.first { $0.id == source.id }) { current in
@@ -442,6 +459,38 @@ struct SourceEditor: View {
         }
     }
 
+    /// Signed in, expired (the last check said so) or not yet. Never shows the session itself.
+    private var sessionDetail: String {
+        if BrowserSession(encoded: secret) == nil {
+            return "Opens the instance in a Velto window. Velto doesn't read your browser's cookies."
+        }
+        let error = monitor.snapshot.sources.first { $0.id == source.id }?.error
+        return error == ServiceNow.signedOut.localizedDescription ? "Session expired · sign in again" : "Signed in · stored in your Keychain"
+    }
+
+    /// Opens the sign-in window; the session it returns goes straight to the Keychain.
+    private func signIn() {
+        guard let base = source.baseURL.flatMap(URL.init(string:)) else { return }
+        monitor.flushEditorWrites()
+        let id = source.id
+        BrowserSignIn.open(base, sourceID: id) { session in
+            guard let session, source.id == id, source.auth == .browser else { return }
+            let value = session.encoded
+            enteredSecret = value
+            secret = value
+            keychainError = nil
+            cancelTest()
+            testResult = nil
+            monitor.queueEditorSecret(value, for: id)
+            monitor.flushEditorSecret(for: id)
+        }
+    }
+
+    /// For ServiceNow the query is long and percent-encoded: show where Velto reads, the full URL on hover.
+    private var urlHelpFull: String? {
+        source.kind == .servicenow ? source.alertsURL()?.absoluteString : nil
+    }
+
     private var urlHelp: String? {
         if source.kind == .grafana {
             return "Grafana-managed alerts only. Set a data source UID to read an Alertmanager data source."
@@ -451,6 +500,11 @@ struct SourceEditor: View {
             return source.kind == .alertmanager
                 ? "Enter the base URL, e.g. https://alertmanager.example.com or https://mimir.example.com/alertmanager"
                 : "Enter the base URL, starting with https://. Pasting a page URL works too."
+        }
+        if source.kind == .servicenow, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.query = nil
+            parts.fragment = nil
+            return "Velto reads \(parts.string ?? url.absoluteString)"
         }
         return "Velto reads \(url.absoluteString)"
     }

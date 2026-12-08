@@ -15,10 +15,10 @@
   <a href="docs/DEVELOPMENT.md">Build from source</a>
 </p>
 
-
 <p align="center">
-  <a href="https://ko-fi.com/varell"><img src="https://img.shields.io/badge/Tip_Velto_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Tip on Ko-fi"></a>
+  <a href="https://ko-fi.com/varell"><img src="https://img.shields.io/badge/Tip_Velto_on_Ko--fi-6259C6?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Tip on Ko-fi"></a>
 </p>
+
 <p align="center"><sub>macOS 13+ deployment target &nbsp; · &nbsp; Menu bar and CLI &nbsp; · &nbsp; Pre-release</sub></p>
 
 <p align="center">
@@ -29,7 +29,7 @@
 
 ![Velto Overview showing two critical alerts, one warning, two healthy sources and a compact menu bar preview](Branding/README/screen-overview.png)
 
-See how many alerts are firing across your sources, from Prometheus, Grafana, Loki, Uptime Kuma, Gatus, Healthchecks.io and PagerDuty to the status pages of GitHub, Cloudflare and other services you depend on. Velto can notify you when an alert starts firing or its severity rises, and marks cached results when a source is unreachable. It honors Alertmanager route mute intervals.
+See how many alerts are firing across your sources, from Prometheus, Grafana, Loki, Uptime Kuma, Gatus, Healthchecks.io, PagerDuty and ServiceNow to the status pages of GitHub, Cloudflare and other services you depend on. Velto can notify you when an alert starts firing or its severity rises, and marks cached results when a source is unreachable. It honors Alertmanager route mute intervals.
 
 ![Velto’s Alerts window with firing alerts grouped by source, search and severity filters](Branding/README/screen-controls.png)
 

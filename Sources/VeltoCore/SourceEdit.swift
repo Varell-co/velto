@@ -101,8 +101,10 @@ extension Source {
     }
 
     /// Refuses what `normalized()` would have to guess at: an auth method the kind doesn't offer, an
-    /// interval under 5 s, a URL that has no host.
-    public func validate() throws {
+    /// interval under 5 s, a URL that has no host. Also credentials over plain http (`plainHTTPProblem`),
+    /// unless `old` is this source already saved with the same server and auth method: a source set up
+    /// before the rule can still be switched on and off, renamed or moved in the list.
+    public func validate(old: Source? = nil) throws {
         let methods = kind.authMethods
         if !methods.isEmpty, !methods.contains(auth) {
             throw SourceError("\(kind.label) supports " + methods.map(\.label).joined(separator: ", ").lowercased())
@@ -115,11 +117,36 @@ extension Source {
             let url = normalized().url
             if !url.isEmpty, URL(string: url)?.host?.isEmpty != false { throw SourceError("\"\(self.url)\" isn't a URL") }
         }
+        if let problem = plainHTTPProblem,
+           !(old.map { $0.id == id && $0.auth == auth && !Self.serverChanged($0, self) && $0.plainHTTPProblem != nil } ?? false) {
+            throw SourceError(problem)
+        }
+    }
+
+    /// Why this source's URL can't carry its credentials, or nil. A session from "Sign in with browser"
+    /// needs https; any other secret (token, token command, password, API key) may go over plain http only
+    /// to this Mac (localhost, 127.0.0.0/8, ::1). The editor shows it as a warning, the CLI refuses.
+    public var plainHTTPProblem: String? {
+        guard kind.needsURL, !kind.authMethods.isEmpty, auth != .none,
+              let url = URL(string: normalized().url), url.host?.isEmpty == false else { return nil }
+        let scheme = url.scheme?.lowercased()
+        if auth == .browser, scheme != "https" { return "sign in with browser needs an https:// URL" }
+        guard scheme == "http", !Self.isLoopback(url.host) else { return nil }
+        return "plain http:// would send the credentials unencrypted · use https:// (http:// only for localhost)"
+    }
+
+    /// localhost, 127.0.0.0/8 or ::1: traffic that never leaves this Mac.
+    static func isLoopback(_ host: String?) -> Bool {
+        guard var host = host?.lowercased() else { return false }
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        if host == "localhost" || host.hasSuffix(".localhost") || host == "::1" { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
     }
 
     /// `validate()`, then `normalized()`.
-    public func validated() throws -> Source {
-        try validate()
+    public func validated(old: Source? = nil) throws -> Source {
+        try validate(old: old)
         return normalized()
     }
 
@@ -128,9 +155,9 @@ extension Source {
     public var isBlank: Bool { kind.needsURL && url.isEmpty && name.isEmpty }
 
     /// Whether checks read a secret from the Keychain: the kind takes authentication and the method is a
-    /// bearer token, a password or an API key. Otherwise a stored item is unused and is deleted.
+    /// bearer token, a password, an API key or a browser session. Otherwise a stored item is unused and is deleted.
     public var usesStoredSecret: Bool {
-        !kind.authMethods.isEmpty && [.bearer, .basic, .apiKey].contains(auth)
+        !kind.authMethods.isEmpty && [.bearer, .basic, .apiKey, .browser].contains(auth)
     }
 }
 

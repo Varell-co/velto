@@ -357,21 +357,24 @@ func sourceAdd() {
     if secret { print(send(.setSecret(source: source.id, secret: readSecret())) ?? "") }
     else if [.bearer, .basic, .apiKey].contains(source.auth) {
         print(style.muted("Store its secret with: velto source secret \"\(source.displayName)\""))
+    } else if source.auth == .browser {
+        print(style.muted("Sign in from the app: open the source in Settings and click Sign In"))
     }
 }
 
 func sourceEdit() {
-    var source = findSource(required("source"), in: loadConfig())
+    let old = findSource(required("source"), in: loadConfig())
+    var source = old
     let secret = flag("--secret-stdin")
     applySourceOptions(&source)
     done()
-    print(send(.saveSource(valid(source))) ?? "")
+    print(send(.saveSource(valid(source, old: old))) ?? "")
     if secret { print(send(.setSecret(source: source.id, secret: readSecret())) ?? "") }
 }
 
 /// The source as the app will store it, or the reason it can't be. The app checks again on save.
-func valid(_ source: Source) -> Source {
-    do { return try source.validated() } catch { fail(error.localizedDescription) }
+func valid(_ source: Source, old: Source? = nil) -> Source {
+    do { return try source.validated(old: old) } catch { fail(error.localizedDescription) }
 }
 
 func sourceShow() {
@@ -423,7 +426,8 @@ func sourceShow() {
 func sourceApply() {
     let file = required("file, or - for stdin")
     done()
-    print(send(.saveSource(valid(decodeSource(file)))) ?? "")
+    let source = decodeSource(file)
+    print(send(.saveSource(valid(source, old: loadConfig().sources.first { $0.id == source.id }))) ?? "")
 }
 
 func decodeSource(_ path: String) -> Source {
@@ -457,8 +461,8 @@ func applySourceOptions(_ source: inout Source) {
     if let user = option("--username") { source.username = user; source.auth = .basic }
     if let command = option("--token-command") { source.tokenCommand = command; source.auth = .command }
     if let auth {
-        let names: [String: AuthMethod] = ["none": .none, "bearer": .bearer, "command": .command, "basic": .basic, "apikey": .apiKey, "api-key": .apiKey]
-        guard let method = names[auth.lowercased()] else { fail("--auth takes none, bearer, command, basic or api-key") }
+        let names: [String: AuthMethod] = ["none": .none, "bearer": .bearer, "command": .command, "basic": .basic, "apikey": .apiKey, "api-key": .apiKey, "browser": .browser]
+        guard let method = names[auth.lowercased()] else { fail("--auth takes none, bearer, command, basic, api-key or browser") }
         source.auth = method
     }
     if let value = option("--skip-tls") { source.skipTLSVerify = onOff(value, "--skip-tls") }
@@ -723,7 +727,7 @@ Options:
   --name NAME  --url URL  --link URL
   --org ID                               tenant or Grafana organization ID
   --datasource-uid UID                    Grafana Alertmanager data source, empty uses the built-in one
-  --auth none|bearer|command|basic|api-key  --username USER  --token-command CMD
+  --auth none|bearer|command|basic|api-key|browser  --username USER  --token-command CMD
   --secret-stdin                         also store a secret read from stdin
   --skip-tls on|off  --requires vpn|HOST|command:CMD|none  --interval default|15s|5m|1h  --notify all|critical|off
   --count-in-menu-bar on|off             off leaves it out of the menu bar count and status lines

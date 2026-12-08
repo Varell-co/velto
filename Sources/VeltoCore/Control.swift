@@ -89,7 +89,8 @@ public enum Control {
 
     /// Why saving this source from the terminal needs a click in the app, or nil. Asked for a token
     /// command that is new or changed (it will run on this Mac), and for a move to another server of a
-    /// source with a stored secret (which is then deleted, so it is never sent there).
+    /// source with a stored secret (which is then deleted, so it is never sent there). Also for switching on
+    /// a source that `Backup.needsReview` (one an import left off because it runs a command or skips TLS checks).
     public static func needsConfirmation(_ source: Source, old: Source?, hasSecret: Bool) -> String? {
         let command = source.tokenCommand.trimmingCharacters(in: .whitespaces)
         if source.auth == .command, !command.isEmpty, old?.auth != .command || old?.tokenCommand != source.tokenCommand {
@@ -102,11 +103,28 @@ public enum Control {
         if let gate = source.requires?.command, !gate.isEmpty, old?.requires?.command != gate {
             return "\(source.displayName) will run this command on this Mac before every check:\n\n\(gate)"
         }
+        if let old, !old.enabled, source.enabled, Backup.needsReview(source) {
+            return "\(source.displayName) will be switched on. " + reviewReason(source)
+        }
         if let old, hasSecret, Source.serverChanged(old, source) {
             let host = URL(string: URLText.withScheme(source.url))?.host ?? source.url
             return "\(old.displayName) will point at \(host). Its stored secret will be deleted, so it is never sent there."
         }
         return nil
+    }
+}
+
+extension Control {
+    /// What a source that `Backup.needsReview` will do once it is on, for the confirmation.
+    static func reviewReason(_ source: Source) -> String {
+        var lines: [String] = []
+        let token = source.tokenCommand.trimmingCharacters(in: .whitespaces)
+        if source.auth == .command, !token.isEmpty { lines.append("It runs this command on this Mac to get its token:\n\n\(token)") }
+        let check = source.command.trimmingCharacters(in: .whitespaces)
+        if source.kind == .command, !check.isEmpty { lines.append("It runs this command on this Mac with every check:\n\n\(check)") }
+        if let gate = source.requires?.command, !gate.isEmpty { lines.append("It runs this command on this Mac before every check:\n\n\(gate)") }
+        if source.skipTLSVerify { lines.append("It skips TLS certificate verification, so anyone in the middle could read its credentials.") }
+        return lines.joined(separator: "\n\n")
     }
 }
 

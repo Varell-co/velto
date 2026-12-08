@@ -662,6 +662,150 @@ extension IntegrationTests {
         #expect(resolved.ended.map(\.id) == ["pd:recent", "pd:older"])
     }
 
+    @Test("ServiceNow incidents and SLAs") func serviceNow() throws {
+        let base = "https://acme.service-now.com"
+        let incidents = Data("""
+        {"result":[
+          {"sys_id":"a1","number":"INC0010001","short_description":"Mail down","priority":"1 - Critical","assignment_group":"Service Desk","opened_at":"2027-01-15 07:00:00"},
+          {"sys_id":"a2","number":"INC0010002","short_description":"VPN slow","priority":"3","assigned_to":"Robin Reader"},
+          {"sys_id":"a3","number":"INC0010003","short_description":"Question","priority":{"value":"5","display_value":"5 - Planning"}},
+          {"sys_id":"a4","number":"INC0010004","short_description":"Printer","priority":"2 - High"}]}
+        """.utf8)
+        let slas = Data("""
+        {"result":[
+          {"sys_id":"s1","sla":"Resolution P1","task":"INC0010001","has_breached":"true","business_percentage":"120.5"},
+          {"sys_id":"s2","sla":"Response P3","task":{"value":"a2","display_value":"INC0010002"},"has_breached":false,"business_percentage":80},
+          {"sys_id":"s3","sla":"Resolution P5","task":"INC0010003","has_breached":"false","business_percentage":"10.0"}]}
+        """.utf8)
+        let result = try ServiceNow.result(incidents: incidents, slas: .success(slas), base: base)
+        let byID = Dictionary(uniqueKeysWithValues: result.alerts.map { ($0.id, $0) })
+        #expect(byID["snow:a1"]?.severity == .critical && byID["snow:a4"]?.severity == .critical
+                && byID["snow:a2"]?.severity == .warning && byID["snow:a3"]?.severity == .info, "priority labels, raw values and objects")
+        let mail = try #require(byID["snow:a1"])
+        #expect(mail.name == "Mail down" && mail.summary == "INC0010001" && mail.target == "Service Desk" && mail.severityLabel == "1 - Critical"
+                && mail.url == base + "/nav_to.do?uri=incident.do?sys_id=a1" && mail.activeAt != nil, "incident details")
+        #expect(byID["snow:a2"]?.target == "Robin Reader", "assignee when there is no group")
+        #expect(byID["snow:sla:s1"]?.severity == .critical && byID["snow:sla:s1"]?.name == "SLA breached: Resolution P1 on INC0010001", "breached SLA")
+        #expect(byID["snow:sla:s2"]?.severity == .warning && byID["snow:sla:s2"]?.name == "SLA at risk: Response P3 on INC0010002", "at-risk SLA")
+        #expect(byID["snow:sla:s3"] == nil && result.alerts.count == 6, "healthy SLA omitted")
+        #expect(result.checks.isEmpty && !result.retainPreviousAlerts, "complete result")
+
+        let hundred = Data(("{\"result\":[" + (1...100).map { "{\"sys_id\":\"i\($0)\",\"priority\":\"4\"}" }.joined(separator: ",") + "]}").utf8)
+        let truncated = try ServiceNow.result(incidents: hundred, slas: .success(Data(#"{"result":[]}"#.utf8)), base: base)
+        #expect(truncated.alerts.count == 100 && truncated.checks.map(\.id) == ["snow:incident-limit"] && truncated.checks[0].state == .unknown
+                && truncated.checks[0].display == "Incomplete" && truncated.retainPreviousAlerts, "100 rows is incomplete")
+
+        let login = Data("<html><head><title>Log in</title></head><body></body></html>".utf8)
+        #expect(throws: FetchError.unexpectedResponse) { try ServiceNow.result(incidents: login, slas: .success(slas), base: base) }
+        for failure in [Result<Data, Error>.failure(FetchError.http(403)), .success(login)] {
+            let partial = try ServiceNow.result(incidents: incidents, slas: failure, base: base)
+            #expect(partial.alerts.count == 4 && partial.checks.map(\.id) == ["snow:sla"] && partial.checks[0].state == .unknown
+                    && partial.retainPreviousAlerts, "a failing SLA request keeps cached SLA alerts")
+        }
+    }
+
+    @Test("ServiceNow request and URL") func serviceNowRequest() throws {
+        let base = "https://acme.service-now.com"
+        let source = Source(kind: .servicenow, url: base, auth: .basic, username: "reader")
+        let request = try #require(source.request(credentials: Credentials(password: "fixture")))
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Basic " + Data("reader:fixture".utf8).base64EncodedString(), "basic auth")
+        let url = try #require(request.url)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func item(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        #expect(url.host == "acme.service-now.com" && url.path == "/api/now/table/incident", "incident table")
+        #expect(item("sysparm_query") == "active=true^assigned_to=javascript:gs.getUserID()^ORassignment_groupDYNAMICd6435e965f510100a9ad2572f2b47744^ORDERBYDESCsys_created_on",
+                "mine or my groups, newest first")
+        #expect(item("sysparm_display_value") == "true" && item("sysparm_limit") == "100" && item("sysparm_fields")?.contains("priority") == true, "parameters")
+        #expect(SourceKind.servicenow.group == .incidents && SourceKind.servicenow.defaultURL == nil && SourceKind.servicenow.authMethods == [.basic, .browser], "kind")
+        let n = SourceKind.servicenow.integration
+        #expect(n.normalize("https://acme.service-now.com/now/nav/ui/home") == base && n.normalize("https://acme.service-now.com/nav_to.do?uri=incident.do%3Fsys_id%3Dabc") == base
+                && n.normalize("acme.service-now.com/") == base && n.normalize("  ") == "", "pasted pages become the instance")
+    }
+
+    @Test("ServiceNow browser session: headers, cookies, expiry, nothing exported") func serviceNowSession() throws {
+        let base = "https://acme.service-now.com", host = "acme.service-now.com"
+        let session = BrowserSession(host: host, cookies: ["JSESSIONID": "j1", "glide_user_route": "r1"], token: "ck1")
+        let source = Source(kind: .servicenow, url: base, auth: .browser)
+        #expect(source.usesStoredSecret && (try? source.validate()) != nil, "kept in the Keychain")
+        #expect(throws: SourceError.self) { try Source(kind: .prometheus, url: "https://p.example.com", auth: .browser).validate() }
+        let request = try #require(source.request(credentials: Credentials(session: session)))
+        #expect(request.value(forHTTPHeaderField: "Cookie") == "JSESSIONID=j1; glide_user_route=r1"
+                && request.value(forHTTPHeaderField: "X-UserToken") == "ck1" && !request.httpShouldHandleCookies, "cookie header and user token")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil, "no basic auth")
+        let moved = try #require(Source(kind: .servicenow, url: "https://other.service-now.com", auth: .browser).request(credentials: Credentials(session: session)))
+        #expect(moved.value(forHTTPHeaderField: "Cookie") == nil && moved.value(forHTTPHeaderField: "X-UserToken") == nil, "never sent to another host")
+        for other in ["http://acme.service-now.com", "https://acme.service-now.com:8443"] {
+            var request = URLRequest(url: URL(string: other + "/api/now/table/incident")!)
+            session.authorize(&request)
+            #expect(request.value(forHTTPHeaderField: "Cookie") == nil && request.value(forHTTPHeaderField: "X-UserToken") == nil, "not to \(other)")
+        }
+        var explicitPort = URLRequest(url: URL(string: "https://acme.service-now.com:443/api")!)
+        session.authorize(&explicitPort)
+        #expect(explicitPort.value(forHTTPHeaderField: "Cookie") != nil, ":443 is the same origin")
+        let plain = BrowserSession(scheme: "http", host: host, cookies: ["JSESSIONID": "j1"], token: "ck1")
+        var overHTTP = URLRequest(url: URL(string: "http://acme.service-now.com/api")!)
+        plain.authorize(&overHTTP)
+        #expect(overHTTP.value(forHTTPHeaderField: "Cookie") == nil, "an http session is never used")
+        #expect(throws: SourceError.self) { try Source(kind: .servicenow, url: "http://acme.service-now.com", auth: .browser).validate() }
+        #expect(throws: SourceError.self) { try Source(kind: .servicenow, url: "http://localhost:8080", auth: .browser).validate() }
+        var secure = cookie("JSESSIONID", host).properties!
+        secure[.secure] = "TRUE"
+        let overPlain = BrowserSession(cookies: [HTTPCookie(properties: secure)!, cookie("route", host)], url: URL(string: "http://acme.service-now.com")!, token: nil)
+        #expect(overPlain?.cookies == ["route": "route-v"], "a Secure cookie isn't taken for plain http")
+
+        func cookie(_ name: String, _ domain: String, expires: Date? = nil) -> HTTPCookie {
+            var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: name + "-v", .domain: domain, .path: "/"]
+            if let expires { properties[.expires] = expires }
+            return HTTPCookie(properties: properties)!
+        }
+        let picked = try #require(BrowserSession(cookies: [cookie("JSESSIONID", host), cookie("BIGip", ".service-now.com"),
+                                              cookie("ESTSAUTH", "login.microsoftonline.com"), cookie("old", host, expires: now - 60),
+                                              cookie("evil", "acme.service-now.com.example.com")], url: URL(string: base)!, token: "", now: now))
+        #expect(picked.cookies == ["JSESSIONID": "JSESSIONID-v", "BIGip": "BIGip-v"] && picked.token == nil, "only the instance's live cookies")
+        #expect(picked.scheme == "https" && picked.host == host && picked.port == 443, "bound to scheme, host and port")
+
+        #expect(BrowserSession(encoded: session.encoded) == session && BrowserSession(encoded: "a password") == nil
+                && BrowserSession(encoded: BrowserSession(host: host, cookies: [:], token: "t").encoded) == nil, "Keychain round trip")
+        #expect(!"\(session)".contains("j1") && !"\(session)".contains("ck1"), "printing it shows no values")
+
+        var refreshed = session
+        let url = try #require(URL(string: base + "/api/now/table/incident"))
+        let rotated = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "JSESSIONID=j2; Path=/; Secure; HttpOnly"]))
+        let changed = refreshed.update(from: rotated)
+        #expect(changed && refreshed.cookies == ["JSESSIONID": "j2", "glide_user_route": "r1"], "updated cookies are kept")
+        let again = refreshed.update(from: rotated)
+        #expect(!again, "same cookies, nothing to store")
+        let downgraded = try #require(HTTPURLResponse(url: URL(string: "http://acme.service-now.com/")!, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "JSESSIONID=plain"]))
+        let fromHTTP = refreshed.update(from: downgraded)
+        #expect(!fromHTTP && refreshed.cookies["JSESSIONID"] == "j2", "an http answer from the same host is ignored")
+        let foreign = try #require(HTTPURLResponse(url: URL(string: "https://idp.example.com/")!, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "JSESSIONID=x"]))
+        let other = refreshed.update(from: foreign)
+        #expect(!other && refreshed.cookies["JSESSIONID"] == "j2", "another host's cookies are ignored")
+        let deleted = refreshed.update(from: try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                                         headerFields: ["Set-Cookie": "glide_user_route=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"])))
+        #expect(deleted && refreshed.cookies == ["JSESSIONID": "j2"], "a deleted cookie goes")
+
+        let json = Data(#"{"result":[]}"#.utf8)
+        let login = Data("\n <html><head><title>Log in</title></head></html>".utf8)
+        #expect(ServiceNow.sessionError(status: 200, contentType: "application/json", body: json) == nil, "JSON is a live session")
+        #expect(ServiceNow.sessionError(status: 200, contentType: "text/html;charset=UTF-8", body: login) == ServiceNow.signedOut, "login page")
+        #expect(ServiceNow.sessionError(status: 200, contentType: nil, body: login) == ServiceNow.signedOut, "login page without a type")
+        #expect(ServiceNow.sessionError(status: 401, contentType: "application/json",
+                                        body: Data(#"{"error":{"message":"User Not Authenticated","detail":"Required to provide Auth information"},"status":"failure"}"#.utf8)) == ServiceNow.signedOut, "401")
+        #expect(ServiceNow.sessionError(status: 302, contentType: nil, body: Data()) == ServiceNow.signedOut, "redirect to sign-on")
+        #expect(ServiceNow.sessionError(status: 200, contentType: "application/json", body: Data(#"{"error":{"message":"Session expired"}}"#.utf8)) == ServiceNow.signedOut, "JSON session error")
+        #expect(ServiceNow.sessionError(status: 403, contentType: "application/json", body: Data(#"{"error":{"message":"Forbidden"}}"#.utf8)) == ServiceNow.signedOut, "403")
+        #expect(ServiceNow.sessionError(status: 403, contentType: "application/json", body: Data(#"{"error":{"message":"User Not Authorized","detail":"ACL"}}"#.utf8)) == nil, "an ACL is no expiry")
+
+        let alert = Alert(id: "snow:a1", name: "Mail down", severity: .critical)
+        let merged = SnapshotMerge.merge(previous: ok(source, [alert]), result: Result<SourceResult, Error>.failure(ServiceNow.signedOut), now: now)
+        #expect(merged.source.alerts.map { $0.id } == ["snow:a1"] && merged.ended.isEmpty && merged.source.error == "Session expired · sign in again in Settings",
+                "expiry keeps cached alerts and says what to do")
+
+        let exported = String(decoding: try Backup.export([source]), as: UTF8.self) + String(decoding: try Store.encoder.encode(source), as: UTF8.self)
+        #expect(exported.contains("\"browser\"") && !exported.contains("j1") && !exported.contains("ck1") && !exported.contains("JSESSIONID"), "no session in exports")
+    }
+
     @Test("A CI source with every repo refused goes offline") func ciOffline() async {
         let closed = listener(); close(closed.fd)
         let offline = Source(kind: .githubActions, url: "http://127.0.0.1:\(closed.port)", auth: .bearer, repos: ["o/a@main", "o/b@main"])
@@ -745,5 +889,45 @@ extension IntegrationTests {
         #expect(EnvironmentCredentials.names(for: loki, address: "loki.example.com:443")?.secret == "LOKI_BEARER_TOKEN")
         #expect(EnvironmentCredentials.names(for: Source(kind: .prometheus, url: "https://p", auth: .basic), address: "https://p") == nil,
                 "kinds without variables")
+    }
+}
+
+extension IntegrationTests {
+    @Test("Redirects to another origin drop credentials") func redirectCredentials() throws {
+        let origin = try #require(URL(string: "https://gitlab.example.com/api/v4/projects"))
+        var request = URLRequest(url: try #require(URL(string: "https://evil.example.net/steal")))
+        for (name, value) in ["Authorization": "Bearer t", "PRIVATE-TOKEN": "glpat", "X-Api-Key": "k", "Cookie": "JSESSIONID=1",
+                              "X-UserToken": "ck", "Accept": "application/json", "X-Scope-OrgID": "team"] {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        let other = Fetcher.redirected(request, from: origin)
+        #expect(other.allHTTPHeaderFields == ["Accept": "application/json", "X-Scope-OrgID": "team"] && !other.httpShouldHandleCookies,
+                "another host gets no credentials: \(other.allHTTPHeaderFields ?? [:])")
+        for target in ["http://gitlab.example.com/api", "https://gitlab.example.com:8443/api"] {
+            var moved = request
+            moved.url = URL(string: target)
+            #expect(Fetcher.redirected(moved, from: origin).value(forHTTPHeaderField: "Authorization") == nil, "not to \(target)")
+        }
+        var same = request
+        same.url = URL(string: "https://GitLab.example.com:443/api/v4/projects?page=2")
+        #expect(Fetcher.redirected(same, from: origin).value(forHTTPHeaderField: "PRIVATE-TOKEN") == "glpat", "same origin keeps them")
+    }
+
+    @Test("Credentials over plain http only to this Mac") func plainHTTP() throws {
+        let lan = Source(kind: .prometheus, url: "http://prom.lan:9090", auth: .bearer)
+        #expect(lan.plainHTTPProblem != nil && (try? lan.validate()) == nil, "a token over http to another host is refused")
+        for url in ["http://localhost:9090", "http://127.0.0.1:9090", "http://[::1]:9090", "https://prom.lan"] {
+            #expect(Source(kind: .prometheus, url: url, auth: .bearer).plainHTTPProblem == nil, "\(url)")
+        }
+        #expect(Source(kind: .prometheus, url: "http://prom.lan:9090").plainHTTPProblem == nil, "no credentials, no problem")
+        #expect(Source(kind: .gitlab, url: "http://gitlab.lan", auth: .apiKey).plainHTTPProblem != nil, "API keys too")
+        #expect(Source.isLoopback("127.10.0.1") && !Source.isLoopback("127.0.0.1.example.com") && !Source.isLoopback("10.0.0.1"), "loopback")
+        var renamed = lan
+        renamed.name = "renamed"
+        renamed.enabled = false
+        #expect(throws: Never.self) { try renamed.validate(old: lan) }
+        var moved = lan
+        moved.url = "http://other.lan:9090"
+        #expect(throws: SourceError.self) { try moved.validate(old: lan) }
     }
 }

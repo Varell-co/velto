@@ -1,3 +1,24 @@
+# Velto v0.8.0
+
+## New
+
+- ServiceNow source: your and your groups' active incidents by priority, plus breached and at-risk SLAs
+- ServiceNow behind single sign-on: choose Sign in with browser and sign in once in a Velto window. When the session expires, the source asks you to sign in again and keeps its alerts
+- Optional tips on Ko-fi, linked from the README
+
+## Security
+
+- Redirects to another host, scheme or port no longer carry your tokens, API keys or cookies
+- Sources with a token or password must use https. Plain http is allowed only for localhost and for sources you already saved
+- ServiceNow browser sign-in works only over https and is tied to the exact scheme, host and port. Sign in again after updating.
+- Removing a source, or changing how it signs in, deletes its stored browser sign-in data
+- Connecting the Claude status line keeps the permissions of `~/.claude/settings.json`
+- Command output is no longer shown in errors, and long key-like strings are redacted
+- Enabling an imported command source from the CLI asks for confirmation in the app
+- The automatic Pulse import leaves sources that run a command or skip TLS checks switched off
+
+---
+
 # Velto v0.7.2
 
 ## Fixed

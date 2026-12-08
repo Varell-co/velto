@@ -153,6 +153,23 @@ import Testing
         #expect(try String(contentsOf: settings, encoding: .utf8) == "{ not json", "invalid JSON is left alone")
     }
 
+    @Test("Writing settings.json keeps its permissions") func connectPermissions() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-claude-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = dir.appendingPathComponent("settings.json")
+        try #"{"env": {"KEY": "secret"}}"#.write(to: settings, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settings.path)
+        try ClaudeSettings.connect(veltoPath: Self.velto, settingsURL: settings, recordURL: dir.appendingPathComponent("record.json"),
+                                   backupURL: dir.appendingPathComponent("backup.json"))
+        func mode() throws -> Int { (try FileManager.default.attributesOfItem(atPath: settings.path)[.posixPermissions] as? NSNumber)?.intValue ?? -1 }
+        #expect(try mode() == 0o600, "connect keeps 0600")
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: settings.path)
+        try ClaudeSettings.disconnect(settingsURL: settings, recordURL: dir.appendingPathComponent("record.json"))
+        #expect(try mode() == 0o640, "disconnect keeps what the user set")
+        #expect((try FileManager.default.contentsOfDirectory(atPath: dir.path)).allSatisfy { !$0.hasSuffix(".tmp") }, "no temporary file left")
+    }
+
     @Test("A moved Velto falls back, then repairs") func moved() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-moved-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -278,7 +278,35 @@ public enum ClaudeSettings {
         // Through a symlink, as dotfile setups have it: an atomic write would replace the link with a file.
         let target = url.resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try (data + Data("\n".utf8)).write(to: target, options: .atomic)
+        // Atomic, but not with Data.write: its new file takes default permissions, and settings.json can
+        // hold API keys in `env`. The new file gets the original's permissions (0600 when there is none)
+        // before any byte is written.
+        let original = (try? FileManager.default.attributesOfItem(atPath: target.path))?[.posixPermissions] as? NSNumber
+        try replace(target, with: data + Data("\n".utf8), permissions: mode_t(original?.uint16Value ?? 0o600))
+    }
+
+    /// Writes `data` to a temporary file beside `url` with `permissions`, then renames it over `url`.
+    static func replace(_ url: URL, with data: Data, permissions: mode_t) throws {
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        func failure() -> Error { NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: url.path]) }
+        let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw failure() }
+        var ok = fchmod(fd, permissions & 0o7777) == 0
+        if ok {
+            ok = data.withUnsafeBytes { buffer in
+                var offset = 0
+                while offset < buffer.count {
+                    let written = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                    if written <= 0 { return false }
+                    offset += written
+                }
+                return true
+            } && fsync(fd) == 0
+        }
+        let error = ok ? nil : failure()
+        close(fd)
+        if let error { unlink(temp.path); throw error }
+        guard rename(temp.path, url.path) == 0 else { let error = failure(); unlink(temp.path); throw error }
     }
 
     private static func save(_ record: Record, to url: URL) throws {

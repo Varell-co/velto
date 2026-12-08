@@ -30,8 +30,8 @@ public struct Command: Integration {
         if output.timedOut { throw FetchError.unavailable("\(name) timed out after \(Int(timeout))s") }
         if output.status == 127 { throw FetchError.notInstalled("\(name) not found") }
         guard output.status == 0 else {
-            let detail = output.firstErrorLine ?? (output.stdout.isEmpty ? nil : String(output.stdout.prefix(60)))
-            throw FetchError.unavailable("\(name): exit \(output.status)" + (detail.map { " · " + $0 } ?? ""))
+            // Only stderr, redacted: stdout is the command's data and may hold what it fetched or a secret.
+            throw FetchError.unavailable("\(name): exit \(output.status)" + (output.firstErrorLine.map { " · " + $0 } ?? ""))
         }
         return try parse(output.stdout)
     }
@@ -62,8 +62,9 @@ public struct Command: Integration {
         return SourceResult(alerts: items, count: count)
     }
 
+    /// Names the problem, never the output: it ends up in the menu, notifications and the snapshot file.
     static func unexpected(_ text: String) -> FetchError {
-        FetchError.unavailable("Unexpected output: " + Format.stripControls(String(text.prefix(60))))
+        FetchError.unavailable("Unexpected output · print a number, a JSON array or {\"count\": N, \"items\": [...]}")
     }
 
     /// Items: `title` or `name`, and optional `url`, `severity` and `status`. Only http(s) links are kept.

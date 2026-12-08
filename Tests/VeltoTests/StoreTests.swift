@@ -103,8 +103,12 @@ extension VeltoHome {
             let secured = result.config.sources[1]
             #expect(secured.auth == .bearer && result.secrets[secured.id] == "s3cret" && secured.skipTLSVerify, "inline token goes to secrets")
             #expect(result.config.sources[2].auth == .command && result.config.sources[2].tokenCommand.hasPrefix("az account"), "token command")
+            #expect(result.config.sources.map(\.enabled) == [true, false, false], "token command and skipped TLS check come in switched off")
+            #expect(result.added(existing: []).sources.filter(Backup.needsReview).allSatisfy { !$0.enabled }, "nothing to review is on")
             #expect(result.notes == [
                 "Pulse: statusbar_mode was not imported",
+                "secured: imported switched off · it skips TLS certificate verification; review it in Settings, then turn it on",
+                "az: imported switched off · it runs a token command; review it in Settings, then turn it on",
                 "Skipped tickets: type \"service_now\" is not supported yet",
             ])
         }

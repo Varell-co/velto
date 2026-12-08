@@ -26,7 +26,7 @@ import Testing
             #expect(throws: FetchError.self, "\(bad.debugDescription) is an error") { try Command.parse(bad) }
         }
         #expect(throws: FetchError.unavailable("Empty output · is the command logged in?")) { try Command.parse("") }
-        #expect(throws: FetchError.unavailable("Unexpected output: hello")) { try Command.parse("hello") }
+        #expect(throws: FetchError.unavailable("Unexpected output · print a number, a JSON array or {\"count\": N, \"items\": [...]}")) { try Command.parse("hello") }
     }
 
     @Test("Command exit codes become named errors") func errors() {
@@ -35,7 +35,9 @@ import Testing
             catch { return error }
         }
         #expect(run(2, stderr: "rate limited\nretry later") as? FetchError == .unavailable("tickets.sh: exit 2 · rate limited"), "first stderr line")
-        #expect(run(1, stdout: String(repeating: "x", count: 80)) as? FetchError == .unavailable("tickets.sh: exit 1 · " + String(repeating: "x", count: 60)), "first 60 output characters")
+        #expect(run(1, stdout: "ghp_0123456789abcdefghij0123456789") as? FetchError == .unavailable("tickets.sh: exit 1"), "stdout is never echoed")
+        #expect(run(1, stderr: "bad token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456 for user") as? FetchError
+                == .unavailable("tickets.sh: exit 1 · bad token [redacted] for user"), "token-like runs in stderr are redacted")
         #expect(run(1) as? FetchError == .unavailable("tickets.sh: exit 1"), "no detail")
         #expect(run(127, stderr: "zsh: command not found") as? FetchError == .notInstalled("tickets.sh not found"), "missing command")
         #expect(run(-1, timedOut: true) as? FetchError == .unavailable("tickets.sh timed out after 30s"), "timeout")
@@ -54,7 +56,7 @@ import Testing
     }
 
     @Test("Command kind, config and trust rules") func kind() throws {
-        #expect(Array(SourceKind.allCases.suffix(2)) == [.command, .litellm] && SourceKind.command.rawValue == "command", "appended kinds")
+        #expect(Array(SourceKind.allCases.suffix(3)) == [.command, .litellm, .servicenow] && SourceKind.command.rawValue == "command", "appended kinds")
         #expect(SourceKind.command.group == .local && !SourceKind.command.needsURL && SourceKind.command.authMethods.isEmpty
               && !SourceKind.command.checksOnly, "command kind")
         #expect(!Source(kind: .command).isComplete && Source(kind: .command, command: "echo 1").isComplete, "needs a command")
@@ -73,6 +75,20 @@ import Testing
         let source = Source(name: "Tickets", kind: .command, command: "echo 1")
         #expect(Control.needsConfirmation(source, old: nil, hasSecret: false)?.contains("echo 1") == true, "a new command asks first")
         #expect(Control.needsConfirmation(source, old: source, hasSecret: false) == nil, "an unchanged command doesn't")
+        var off = source
+        off.enabled = false
+        #expect(Control.needsConfirmation(source, old: off, hasSecret: false)?.contains("echo 1") == true, "switching on a command source asks first")
+        #expect(Control.needsConfirmation(off, old: source, hasSecret: false) == nil, "switching it off doesn't")
+        var insecure = Source(kind: .prometheus, url: "https://p.example.com", skipTLSVerify: true)
+        insecure.enabled = false
+        var on = insecure
+        on.enabled = true
+        #expect(Control.needsConfirmation(on, old: insecure, hasSecret: false)?.contains("TLS") == true, "switching on a skipped TLS check asks first")
+        var plain = Source(kind: .prometheus, url: "https://p.example.com")
+        plain.enabled = false
+        var plainOn = plain
+        plainOn.enabled = true
+        #expect(Control.needsConfirmation(plainOn, old: plain, hasSecret: false) == nil, "nothing to review, no question")
     }
 
     @Test("A reported count feeds the badge and survives a failed check") func counting() {

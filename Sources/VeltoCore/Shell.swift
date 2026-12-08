@@ -9,10 +9,25 @@ public enum Shell {
         public var stderr: String
         public var timedOut: Bool
 
-        /// The first stderr line, capped: it names the problem ("Please run 'az login'") without echoing output.
+        /// The first stderr line, capped and redacted: it names the problem ("Please run 'az login'") without
+        /// echoing output. Stdout is never used: a token command prints its token there.
         public var firstErrorLine: String? {
-            stderr.split(separator: "\n").first.map { String($0.prefix(120)) }
+            stderr.split(separator: "\n").first.map { Shell.redacted(String($0.prefix(120))) }?.nonEmpty
         }
+    }
+
+    /// `text` with every run that looks like a secret replaced by "[redacted]": 20 or more characters of
+    /// letters, digits and `-_.+/=~`, with both letters and digits (a JWT, an API key, a hex or base64
+    /// token). Words and most paths stay readable. For command errors that reach the menu or a notification.
+    public static func redacted(_ text: String) -> String {
+        let pattern = try! NSRegularExpression(pattern: "[A-Za-z0-9_+/=~.-]{20,}")
+        var result = text
+        for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let range = Range(match.range, in: result) else { continue }
+            let run = result[range]
+            if run.contains(where: \.isLetter), run.contains(where: \.isNumber) { result.replaceSubrange(range, with: "[redacted]") }
+        }
+        return Format.stripControls(result)
     }
 
     /// Stdout, trimmed, of a successful run. Errors: `notInstalled("<name> not found")` when the command

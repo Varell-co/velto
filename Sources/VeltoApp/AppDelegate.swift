@@ -67,7 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mainWindow?.setFrameAutosaveName("")
         UserDefaults.standard.removePersistentDomain(forName: Store.bundleID)
         notifier.removeAllNotifications()
-        NSApp.terminate(nil)
+        // Sign-in windows keep cookies and the identity provider's login in their own website data stores.
+        Task {
+            await BrowserSignIn.removeAllData()
+            NSApp.terminate(nil)
+        }
     }
 
     /// Links in the menu and the main window come from servers: only http(s) ones open.

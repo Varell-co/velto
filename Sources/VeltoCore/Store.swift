@@ -294,6 +294,13 @@ public struct PulseImport {
                 source.generatorBaseURL = table.removeValue(forKey: "query_base_url") ?? ""
             }
             for key in table.keys.sorted() { notes.append("\(name): \(key) was not imported") }
+            // Same rule as a backup: nothing that runs a command or trusts any certificate is on before the
+            // user has looked at it. Command sources and availability commands got their note above.
+            if Backup.needsReview(source), source.enabled {
+                source.enabled = false
+                notes.append("\(name): imported switched off · " + (source.skipTLSVerify && source.auth != .command
+                    ? "it skips TLS certificate verification" : "it runs a token command") + "; review it in Settings, then turn it on")
+            }
             config.sources.append(source)
         }
     }

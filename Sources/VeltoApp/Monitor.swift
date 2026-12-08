@@ -427,6 +427,9 @@ final class Monitor: ObservableObject {
         for source in config.sources {
             guard let before = old.sources.first(where: { $0.id == source.id }) else { continue }
             if Source.serverChanged(before, source) || before.auth != source.auth { cancelEditorSecret(for: source.id) }
+            if before.auth == .browser, source.auth != .browser || Source.serverChanged(before, source) {
+                BrowserSignIn.removeData(for: source.id)
+            }
             if Source.connectionChanged(before, source),
                let index = snapshot.sources.firstIndex(where: { $0.id == source.id }) {
                 // Alerts from the old URL must not show up as if they came from the new one.
@@ -439,6 +442,7 @@ final class Monitor: ObservableObject {
         for removed in old.sources where !config.sources.contains(where: { $0.id == removed.id }) {
             cancelEditorSecret(for: removed.id)
             pendingSecretDeletes.insert(removed.id)
+            if removed.kind == .servicenow || removed.auth == .browser { BrowserSignIn.removeData(for: removed.id) }
             config.mutes.removeAll { $0.sourceID == removed.id }
             outages.forget(removed.id)
         }
@@ -469,7 +473,12 @@ final class Monitor: ObservableObject {
     func importFromPulse() {
         guard let text = try? String(contentsOf: Store.pulseConfigURL, encoding: .utf8) else { return }
         let result = PulseImport(toml: text)
-        let (added, secrets) = result.added(existing: config.sources)
+        let (imported, secrets) = result.added(existing: config.sources)
+        let added = imported.map { source in
+            var source = source
+            if Backup.needsReview(source) { source.enabled = false }
+            return source
+        }
         for (id, secret) in secrets { persist("Keychain") { try Secrets.write(secret, for: id) } }
         if config.sources.isEmpty { config.refreshSeconds = result.config.refreshSeconds }
         config.sources += added
@@ -619,8 +628,9 @@ final class Monitor: ObservableObject {
     /// A move to another scheme, host or port deletes the stored secret: it was meant for the old server.
     /// Throws when the source is invalid (see `Source.validate()`); otherwise it is saved normalized.
     func save(source: Source) throws {
-        let source = try source.validated()
-        if let old = config.sources.first(where: { $0.id == source.id }), Source.serverChanged(old, source) {
+        let saved = config.sources.first { $0.id == source.id }
+        let source = try source.validated(old: saved)
+        if let old = saved, Source.serverChanged(old, source) {
             try Secrets.delete(source.id)
         }
         update { config in

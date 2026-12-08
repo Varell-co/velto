@@ -99,8 +99,8 @@ final class RemoteControl {
             monitor.pauseNotifications(until: until)
             return until.map { "Notifications paused until \(Format.until($0))" } ?? "Notifications resumed"
         case .saveSource(let requested):
-            let source = try requested.validated()
-            let old = monitor.config.sources.first { $0.id == source.id }
+            let old = monitor.config.sources.first { $0.id == requested.id }
+            let source = try requested.validated(old: old)
             let isNew = old == nil
             if let reason = Control.needsConfirmation(source, old: old, hasSecret: try Secrets.read(source.id) != nil) {
                 try require("Change \(source.displayName) from the terminal?", reason, action: isNew ? "Add" : "Save")

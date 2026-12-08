@@ -77,6 +77,14 @@ enum Secrets {
             let user = source.username.isEmpty ? await environment(names?.user) : nil
             return Credentials(password: password, username: user)
         case .command: return Credentials(token: try await run(source.tokenCommand))
+        case .browser:
+            guard let stored = try read(source.id), let session = BrowserSession(encoded: stored) else { throw ServiceNow.notSignedIn }
+            let id = source.id
+            // Replaces only the session that was read, so a sign-in or method change meanwhile wins.
+            return Credentials(session: session, sessionUpdated: { updated in
+                guard (try? read(id)) == stored else { return }
+                try? write(updated.encoded, for: id)
+            })
         }
     }
 

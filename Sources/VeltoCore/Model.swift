@@ -2,7 +2,7 @@ import Foundation
 
 public enum SourceKind: String, Codable, CaseIterable, Sendable {
     // New kinds go at the end: the raw values are what config.json stores.
-    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki, chatGPTPlan, claudePlan, command, litellm
+    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki, chatGPTPlan, claudePlan, command, litellm, servicenow
 
     /// AI subscription limits: one warn/crit setting for every window.
     public var isPlan: Bool { self == .chatGPTPlan || self == .claudePlan }
@@ -11,8 +11,9 @@ public enum SourceKind: String, Codable, CaseIterable, Sendable {
 }
 
 public enum AuthMethod: String, Codable, CaseIterable, Sendable {
-    /// `bearer`, `basic` and `apiKey` keep their secret in the Keychain, never in the config file.
-    case none, bearer, command, basic, apiKey
+    /// `bearer`, `basic`, `apiKey` and `browser` keep their secret in the Keychain, never in the config file.
+    /// `browser` is a session signed in from a Velto window (ServiceNow only): cookies and the page's user token.
+    case none, bearer, command, basic, apiKey, browser
 
     public var label: String {
         switch self {
@@ -21,6 +22,7 @@ public enum AuthMethod: String, Codable, CaseIterable, Sendable {
         case .command: "Token command"
         case .basic: "Username and password"
         case .apiKey: "API key"
+        case .browser: "Sign in with browser"
         }
     }
 }
