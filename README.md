@@ -15,6 +15,10 @@
   <a href="docs/DEVELOPMENT.md">Build from source</a>
 </p>
 
+
+<p align="center">
+  <a href="https://ko-fi.com/varell"><img src="https://img.shields.io/badge/Tip_Velto_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Tip on Ko-fi"></a>
+</p>
 <p align="center"><sub>macOS 13+ deployment target &nbsp; · &nbsp; Menu bar and CLI &nbsp; · &nbsp; Pre-release</sub></p>
 
 <p align="center">
